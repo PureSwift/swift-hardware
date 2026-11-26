@@ -1,0 +1,33 @@
+{
+  "originHash": "",
+  "pins": [
+    {
+      "identity": "dbus",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/PureSwift/DBus.git",
+      "state": {
+        "branch": "master",
+        "revision": "d34567d64bb553a35e5b263f344c6963a5170ca3"
+      }
+    },
+    {
+      "identity": "socket",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/PureSwift/Socket.git",
+      "state": {
+        "branch": "main",
+        "revision": "5f74e4d29c614911dcba497cc049e0c7a05a198d"
+      }
+    },
+    {
+      "identity": "swift-system",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/apple/swift-system",
+      "state": {
+        "revision": "640e5755b5826f4437eaeedd366fd776737db62c",
+        "version": "1.9.0"
+      }
+    }
+  ],
+  "version": 3
+}
