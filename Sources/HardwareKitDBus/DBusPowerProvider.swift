@@ -6,6 +6,11 @@ import Login1
 import ScreenSaver
 import Synchronization
 import UPower
+#if canImport(System)
+import System
+#else
+import SystemPackage
+#endif
 
 /// Bridges `PureSwift/DBus` (`org.freedesktop.UPower`, `org.freedesktop.login1`,
 /// `org.freedesktop.ScreenSaver`) into `HardwareRegistry` and `PowerManagement`
@@ -40,7 +45,11 @@ public final class DBusPowerProvider: Sendable {
         await refreshPowerSources(on: system, registry: registry)
         subscribeToUPowerChanges(on: system, registry: registry)
         subscribeToPrepareForSleep(on: system, registry: registry)
+        #if os(Linux)
+        installSystemSleepAssertions()
+        #else
         await installSleepAssertionBackend()
+        #endif
     }
 
     // MARK: - UPower
@@ -145,7 +154,63 @@ public final class DBusPowerProvider: Sendable {
         }
     }
 
-    // MARK: - Sleep assertions (ScreenSaver inhibit)
+    // MARK: - Sleep assertions
+
+    /// Install synchronously before returning assertion handles to callers.
+    /// Each Linux assertion connects independently, avoiding a bus-registration race.
+    public func installSystemSleepAssertions() {
+        #if os(Linux)
+        PowerManagement.setSleepAssertionBackendFactory(LogindInhibitFactory())
+        #endif
+    }
+
+    private struct LogindInhibitFactory: SleepAssertionBackendFactory {
+        func makeBackend(reason: String) -> any SleepAssertionBackend {
+            LogindInhibit(reason: reason)
+        }
+    }
+
+    private final class LogindInhibit: SleepAssertionBackend {
+        private struct State: Sendable {
+            var descriptor: Int32?
+            var released = false
+        }
+        private let state = Mutex(State())
+
+        init(reason: String) {
+            Task {
+                guard let connection = try? await DBusConnection.connect(to: .system) else { return }
+                do {
+                    let manager = try Login1.Manager(connection: connection)
+                    let descriptor = try await manager.inhibit(
+                        what: "idle", who: ProcessInfo.processInfo.processName,
+                        why: reason, mode: "block"
+                    )
+                    let closeImmediately = state.withLock { state in
+                        guard !state.released else { return true }
+                        state.descriptor = descriptor.rawValue
+                        return false
+                    }
+                    if closeImmediately { try? FileDescriptor(rawValue: descriptor.rawValue).close() }
+                } catch {
+                    // The service or policy may deny inhibition.
+                }
+                await connection.close()
+            }
+        }
+
+        func releaseAssertion() {
+            let descriptor = state.withLock { state in
+                state.released = true
+                defer { state.descriptor = nil }
+                return state.descriptor
+            }
+            if let descriptor { try? FileDescriptor(rawValue: descriptor).close() }
+        }
+
+        deinit { releaseAssertion() }
+    }
+
 
     private func installSleepAssertionBackend() async {
         guard let session = try? await DBusConnection.connect(to: .session) else { return }
