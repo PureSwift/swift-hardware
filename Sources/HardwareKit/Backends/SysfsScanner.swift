@@ -1,11 +1,27 @@
 import Foundation
+#if canImport(System)
+import System
+#else
+import SystemPackage
+#endif
 
 /// Cold-plug scanner that synthesizes `IOKit`-shaped registry entries from Linux sysfs.
 ///
 /// Every `populate*(named:)` function is idempotent and safe to call from the
 /// hot-plug path (`NetlinkMonitor`) for a single device.
-public enum SysfsScanner {
-    public static func populateBaseline(into registry: HardwareRegistry) {
+public struct SysfsScanner: Sendable {
+    /// A Linux filesystem root, or a captured filesystem tree for offline inspection.
+    public let rootPath: String
+
+    public init(rootPath: String = "/") {
+        self.rootPath = rootPath
+    }
+
+    private func hostPath(_ path: String) -> String {
+        rootPath == "/" ? path : rootPath + path
+    }
+
+    public func populateBaseline(into registry: HardwareRegistry) {
         populatePlatformExpert(into: registry)
         populatePowerSupplies(into: registry)
         populateThermalSensors(into: registry)
@@ -18,23 +34,37 @@ public enum SysfsScanner {
     // MARK: - Internal helpers (internal for @testable access)
 
     /// Reads a small sysfs attribute file and trims trailing whitespace.
-    static func readTrimmed(_ path: String) -> String? {
+    func readTrimmed(_ path: String) -> String? {
         guard let str = readFileAsString(path) else { return nil }
         let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    static func readFileAsString(_ path: String) -> String? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        return String(data: data, encoding: .utf8)
+    func readFileAsString(_ path: String) -> String? {
+        do {
+            let descriptor = try FileDescriptor.open(
+                FilePath(hostPath(path)), .readOnly, options: .closeOnExec
+            )
+            defer { try? descriptor.close() }
+            var bytes: [UInt8] = []
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = try buffer.withUnsafeMutableBytes { try descriptor.read(into: $0) }
+                if count == 0 { break }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            return String(bytes: bytes, encoding: .utf8)
+        } catch {
+            return nil
+        }
     }
 
-    static func listDirectory(_ path: String) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: path))?.sorted() ?? []
+    func listDirectory(_ path: String) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: hostPath(path)))?.sorted() ?? []
     }
 
     /// Parses a kernel `uevent` file (`KEY=VALUE` per line) into a dictionary.
-    static func parseUevent(_ contents: String) -> [String: String] {
+    func parseUevent(_ contents: String) -> [String: String] {
         var fields: [String: String] = [:]
         for line in contents.split(separator: "\n") {
             guard let equals = line.firstIndex(of: "=") else { continue }
@@ -47,26 +77,28 @@ public enum SysfsScanner {
     }
 
     /// Parses a colon-separated MAC address (`aa:bb:cc:dd:ee:ff`) into bytes.
-    static func parseMACAddress(_ string: String) -> [UInt8]? {
-        let bytes = string.split(separator: ":").compactMap { UInt8($0, radix: 16) }
+    func parseMACAddress(_ string: String) -> [UInt8]? {
+        let components = string.split(separator: ":", omittingEmptySubsequences: false)
+        guard components.count == 6, components.allSatisfy({ $0.count == 2 }) else { return nil }
+        let bytes = components.compactMap { UInt8($0, radix: 16) }
         return bytes.count == 6 ? bytes : nil
     }
 
     /// Formats the hex digits of `/etc/machine-id` as a UUID, matching `IOPlatformUUID` shape.
-    static func formatMachineUUID(_ raw: String) -> String {
-        let hex = raw.filter(\.isHexDigit).uppercased()
-        guard hex.count >= 32 else { return "00000000-0000-0000-0000-000000000000" }
+    func formatMachineUUID(_ raw: String) -> String {
+        let hex = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard hex.count == 32, hex.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else { return "00000000-0000-0000-0000-000000000000" }
         let s = Array(hex.prefix(32))
         return "\(String(s[0..<8]))-\(String(s[8..<12]))-\(String(s[12..<16]))-\(String(s[16..<20]))-\(String(s[20..<32]))"
     }
 
     // MARK: - Platform Identity
 
-    static func populatePlatformExpert(into registry: HardwareRegistry) {
+    func populatePlatformExpert(into registry: HardwareRegistry) {
         let rawUUID = readTrimmed("/etc/machine-id") ?? "00000000000000000000000000000000"
         let formattedUUID = formatMachineUUID(rawUUID)
         let productName = readTrimmed("/sys/class/dmi/id/product_name") ?? "LinuxPC"
-        let serial = readTrimmed("/sys/class/dmi/id/product_serial") ?? "PERRY-00000001"
+        let serial = readTrimmed("/sys/class/dmi/id/product_serial") ?? ""
         let manufacturer = readTrimmed("/sys/class/dmi/id/sys_vendor") ?? "Linux"
 
         var props: [String: PropertyValue] = [
@@ -90,6 +122,14 @@ public enum SysfsScanner {
             plane: .service
         )
 
+        // The same platform entry participates in the device-tree and power graphs.
+        for plane in [Plane.deviceTree, .power] {
+            registry.registerService(
+                pathKey: "/platform", className: "IOPlatformExpertDevice", name: productName,
+                parentPathKey: "/", plane: plane
+            )
+        }
+
         registry.registerService(
             pathKey: "/power/root",
             className: "IOPMrootDomain",
@@ -105,13 +145,13 @@ public enum SysfsScanner {
 
     // MARK: - Power Supplies
 
-    static func populatePowerSupplies(into registry: HardwareRegistry) {
+    func populatePowerSupplies(into registry: HardwareRegistry) {
         for item in listDirectory("/sys/class/power_supply") {
             populatePowerSupply(named: item, into: registry)
         }
     }
 
-    public static func populatePowerSupply(named name: String, into registry: HardwareRegistry) {
+    public func populatePowerSupply(named name: String, into registry: HardwareRegistry) {
         let supplyPath = "/sys/class/power_supply/\(name)"
         let type = readTrimmed("\(supplyPath)/type") ?? "Unknown"
         guard type == "Battery" || type == "UPS" else {
@@ -122,7 +162,12 @@ public enum SysfsScanner {
                     className: "IOPMrootDomain",
                     name: "IOPMrootDomain",
                     superclasses: ["IORegistryEntry", "IOService", "IOPMrootDomain"],
-                    properties: ["ExternalConnected": .bool(true)],
+                    properties: ["ExternalConnected": .bool(
+                        listDirectory("/sys/class/power_supply").contains { supply in
+                            readTrimmed("/sys/class/power_supply/\(supply)/type") == "Mains"
+                                && readTrimmed("/sys/class/power_supply/\(supply)/online") == "1"
+                        }
+                    )],
                     parentPathKey: "/platform",
                     plane: .power
                 )
@@ -132,21 +177,24 @@ public enum SysfsScanner {
 
         // Prefer coulomb counters (µWh / µAh) over the coarse percentage when present.
         let energyNow = Int64(readTrimmed("\(supplyPath)/energy_now") ?? "")
-            ?? Int64(readTrimmed("\(supplyPath)/charge_now") ?? "")
         let energyFull = Int64(readTrimmed("\(supplyPath)/energy_full") ?? "")
-            ?? Int64(readTrimmed("\(supplyPath)/charge_full") ?? "")
+        let chargeNow = Int64(readTrimmed("\(supplyPath)/charge_now") ?? "")
+        let chargeFull = Int64(readTrimmed("\(supplyPath)/charge_full") ?? "")
 
-        var currentCapacity: Int64
-        var maxCapacity: Int64
+        let currentCapacity: Int64
+        let maxCapacity: Int64
         if let now = energyNow, let full = energyFull, full > 0 {
-            currentCapacity = now
+            currentCapacity = min(max(0, now), full)
+            maxCapacity = full
+        } else if let now = chargeNow, let full = chargeFull, full > 0 {
+            currentCapacity = min(max(0, now), full)
             maxCapacity = full
         } else {
             maxCapacity = 100
-            currentCapacity = Int64(readTrimmed("\(supplyPath)/capacity") ?? "100") ?? 100
+            currentCapacity = min(100, max(0, Int64(readTrimmed("\(supplyPath)/capacity") ?? "") ?? 0))
         }
 
-        let status = readTrimmed("\(supplyPath)/status") ?? "Full"
+        let status = readTrimmed("\(supplyPath)/status") ?? "Unknown"
         let isCharging = (status == "Charging")
         let externalConnected = (status == "Charging" || status == "Full" || status == "Not charging")
 
@@ -155,7 +203,7 @@ public enum SysfsScanner {
             "MaxCapacity": .int(maxCapacity),
             "IsCharging": .bool(isCharging),
             "ExternalConnected": .bool(externalConnected),
-            "BatteryInstalled": .bool(true)
+            "BatteryInstalled": .bool(readTrimmed("\(supplyPath)/present") != "0")
         ]
         if let cycleCount = Int64(readTrimmed("\(supplyPath)/cycle_count") ?? ""), cycleCount >= 0 {
             props["CycleCount"] = .int(cycleCount)
@@ -174,13 +222,13 @@ public enum SysfsScanner {
 
     // MARK: - Thermal Sensors (`AppleSMC`)
 
-    static func populateThermalSensors(into registry: HardwareRegistry) {
+    func populateThermalSensors(into registry: HardwareRegistry) {
         for chip in listDirectory("/sys/class/hwmon") {
             populateThermalSensor(named: chip, into: registry)
         }
     }
 
-    public static func populateThermalSensor(named name: String, into registry: HardwareRegistry) {
+    public func populateThermalSensor(named name: String, into registry: HardwareRegistry) {
         let basePath = "/sys/class/hwmon/\(name)"
         let chipName = readTrimmed("\(basePath)/name") ?? name
 
@@ -206,13 +254,13 @@ public enum SysfsScanner {
 
     // MARK: - HID Devices
 
-    static func populateHIDDevices(into registry: HardwareRegistry) {
+    func populateHIDDevices(into registry: HardwareRegistry) {
         for node in listDirectory("/sys/class/hidraw") {
             populateHIDDevice(named: node, into: registry)
         }
     }
 
-    public static func populateHIDDevice(named name: String, into registry: HardwareRegistry) {
+    public func populateHIDDevice(named name: String, into registry: HardwareRegistry) {
         let ueventPath = "/sys/class/hidraw/\(name)/device/uevent"
         guard let uevent = readFileAsString(ueventPath) else { return }
         let fields = parseUevent(uevent)
@@ -253,7 +301,7 @@ public enum SysfsScanner {
         )
     }
 
-    static func busName(_ bus: Int64) -> String {
+    func busName(_ bus: Int64) -> String {
         switch bus {
         case 0x01: return "USB"
         case 0x02: return "PCI"
@@ -270,13 +318,13 @@ public enum SysfsScanner {
     // clients ask the registry for `IOSerialBSDClient` services and then open the
     // dial-in node from `DevicePath` with POSIX termios calls (see `SerialConnection`).
 
-    static func populateSerialDevices(into registry: HardwareRegistry) {
+    func populateSerialDevices(into registry: HardwareRegistry) {
         for node in listDirectory("/sys/class/tty") {
             populateSerialDevice(named: node, into: registry)
         }
     }
 
-    public static func populateSerialDevice(named name: String, into registry: HardwareRegistry) {
+    public func populateSerialDevice(named name: String, into registry: HardwareRegistry) {
         let ttyPath = "/sys/class/tty/\(name)"
         // Hardware-backed ttys expose a `dev` major:minor and a `device/driver` symlink;
         // virtual console ttys, ptys, and `console` do not.
@@ -309,7 +357,7 @@ public enum SysfsScanner {
         )
     }
 
-    static func serialBaseType(of name: String) -> String {
+    func serialBaseType(of name: String) -> String {
         // Strip the trailing index digits: "ttyUSB0" -> "ttyUSB", "ttyS12" -> "ttyS".
         if let lastNonDigit = name.lastIndex(where: { !$0.isNumber }) {
             return String(name[...lastNonDigit])
@@ -319,7 +367,7 @@ public enum SysfsScanner {
 
     // MARK: - USB Devices
 
-    static func populateUSBDevices(into registry: HardwareRegistry) {
+    func populateUSBDevices(into registry: HardwareRegistry) {
         for node in listDirectory("/sys/bus/usb/devices") {
             // Interfaces ("1-1:1.0") are exposed as children of their device, not as devices.
             guard !node.contains(":") else { continue }
@@ -327,7 +375,7 @@ public enum SysfsScanner {
         }
     }
 
-    public static func populateUSBDevice(named name: String, into registry: HardwareRegistry) {
+    public func populateUSBDevice(named name: String, into registry: HardwareRegistry) {
         let basePath = "/sys/bus/usb/devices/\(name)"
         guard let bus = Int(readTrimmed("\(basePath)/busnum") ?? ""),
               let dev = Int(readTrimmed("\(basePath)/devnum") ?? ""),
@@ -371,7 +419,7 @@ public enum SysfsScanner {
 
     // MARK: - Network Interfaces
 
-    static func populateNetworkInterfaces(into registry: HardwareRegistry) {
+    func populateNetworkInterfaces(into registry: HardwareRegistry) {
         for iface in listDirectory("/sys/class/net") where iface != "lo" {
             populateNetworkInterface(named: iface, into: registry, bsdName: nil)
         }
@@ -379,12 +427,14 @@ public enum SysfsScanner {
 
     /// Registers (or refreshes) the controller + interface pair for a Linux netdev.
     /// Pass `bsdName` to pin the `en<N>` mapping; otherwise the next free index is used.
-    public static func populateNetworkInterface(
+    public func populateNetworkInterface(
         named iface: String,
         into registry: HardwareRegistry,
         bsdName: String?
     ) {
         let netBase = "/sys/class/net"
+        guard iface != "lo", !iface.contains("/"),
+              FileManager.default.fileExists(atPath: hostPath("\(netBase)/\(iface)")) else { return }
         var macBytes: [UInt8] = []
         if let macStr = readTrimmed("\(netBase)/\(iface)/address"), macStr != "00:00:00:00:00:00" {
             macBytes = parseMACAddress(macStr) ?? []
@@ -403,12 +453,11 @@ public enum SysfsScanner {
             controllerProps["IOEthernetControllerDriver"] = .string(driverLine)
         }
 
-        let isWireless = FileManager.default.fileExists(atPath: "\(netBase)/\(iface)/wireless")
+        let isWireless = FileManager.default.fileExists(atPath: hostPath("\(netBase)/\(iface)/wireless"))
             || readTrimmed("\(netBase)/\(iface)/type") == "801"
         let controllerPath = "/net/controller/\(iface)"
 
-        let bsdName = bsdName ?? registry.nextAvailableBSDName()
-        registry.recordBSDName(bsdName, for: iface)
+        let bsdName = registry.allocateBSDName(for: iface, preferred: bsdName)
 
         registry.registerService(
             pathKey: controllerPath,
@@ -427,7 +476,9 @@ public enum SysfsScanner {
             "BSD Name": .string(bsdName),
             "IOBSDName": .string(bsdName),
             "IOPrimaryInterface": .bool(bsdName == "en0"),
-            "LinkStatus": .string(carrierUp ? "Up" : "Down")
+            "LinkStatus": .string(carrierUp ? "Up" : "Down"),
+            "LinkActive": .bool(carrierUp),
+            "LinuxInterfaceName": .string(iface)
         ]
         if !macBytes.isEmpty {
             interfaceProps["IOMACAddress"] = .data(macBytes)
@@ -446,4 +497,33 @@ public enum SysfsScanner {
             plane: .service
         )
     }
+}
+
+extension SysfsScanner {
+    public static func populateBaseline(into registry: HardwareRegistry) {
+        Self().populateBaseline(into: registry)
+    }
+    public static func populatePowerSupply(named name: String, into registry: HardwareRegistry) {
+        Self().populatePowerSupply(named: name, into: registry)
+    }
+    public static func populateThermalSensor(named name: String, into registry: HardwareRegistry) {
+        Self().populateThermalSensor(named: name, into: registry)
+    }
+    public static func populateHIDDevice(named name: String, into registry: HardwareRegistry) {
+        Self().populateHIDDevice(named: name, into: registry)
+    }
+    public static func populateSerialDevice(named name: String, into registry: HardwareRegistry) {
+        Self().populateSerialDevice(named: name, into: registry)
+    }
+    public static func populateUSBDevice(named name: String, into registry: HardwareRegistry) {
+        Self().populateUSBDevice(named: name, into: registry)
+    }
+    public static func populateNetworkInterface(named name: String, into registry: HardwareRegistry, bsdName: String?) {
+        Self().populateNetworkInterface(named: name, into: registry, bsdName: bsdName)
+    }
+    static func formatMachineUUID(_ raw: String) -> String { Self().formatMachineUUID(raw) }
+    static func parseMACAddress(_ raw: String) -> [UInt8]? { Self().parseMACAddress(raw) }
+    static func parseUevent(_ raw: String) -> [String: String] { Self().parseUevent(raw) }
+    static func serialBaseType(of name: String) -> String { Self().serialBaseType(of: name) }
+    static func busName(_ code: Int64) -> String { Self().busName(code) }
 }
