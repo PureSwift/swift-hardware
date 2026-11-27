@@ -1,11 +1,3 @@
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#else
-import Darwin
-#endif
-
 // MARK: - HID Report Descriptor Parser
 
 /// A parsed HID report descriptor: the global/local state machine flattened into
@@ -225,6 +217,15 @@ public struct HIDInputEvent: Sendable, Equatable {
 
 // MARK: - hidraw connection
 
+#if !os(Android)
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#else
+import Darwin
+#endif
+
 /// A `~Copyable` RAII handle to a `/dev/hidraw*` device node.
 public struct HIDConnection: ~Copyable {
     public let entry: RegistryEntry
@@ -358,3 +359,4 @@ public struct HIDConnection: ~Copyable {
         }
     }
 }
+#endif
