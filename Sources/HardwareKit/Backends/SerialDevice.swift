@@ -1,11 +1,3 @@
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#else
-import Darwin
-#endif
-
 /// Baud rates supported by `SerialConnection` (`cfsetspeed` values on Linux).
 public enum SerialBaudRate: UInt32, Sendable, Hashable, CaseIterable {
     case baud300 = 300
@@ -53,6 +45,15 @@ public struct SerialPortConfiguration: Sendable, Hashable {
 
     public static let modemDefault = SerialPortConfiguration()
 }
+
+#if !os(Android)
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#else
+import Darwin
+#endif
 
 /// A `~Copyable` RAII handle to a serial port backing an `IOSerialBSDClient`
 /// registry entry (opened via its `DevicePath`, typically the dial-in node).
@@ -223,3 +224,4 @@ public struct SerialConnection: ~Copyable {
         }
     }
 }
+#endif
