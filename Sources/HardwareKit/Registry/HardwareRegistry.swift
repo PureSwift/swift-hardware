@@ -29,13 +29,20 @@ public final class HardwareRegistry: Sendable {
 
     private let state = Mutex(State())
     private let bootstrapLock = NSLock()
-    private let scanner: SysfsScanner
+    private let backend: any HardwareBackend
     private let monitorsChanges: Bool
-    private let monitor = NetlinkMonitor()
+
+    public convenience init(monitorsChanges: Bool = true) {
+        self.init(backend: PlatformHardwareBackend.make(), monitorsChanges: monitorsChanges)
+    }
 
     /// Use a captured filesystem and disable monitoring for deterministic offline inspection.
-    public init(scanner: SysfsScanner = SysfsScanner(), monitorsChanges: Bool = true) {
-        self.scanner = scanner
+    public convenience init(scanner: SysfsScanner, monitorsChanges: Bool = true) {
+        self.init(backend: LinuxHardwareBackend(scanner: scanner), monitorsChanges: monitorsChanges)
+    }
+
+    public init(backend: any HardwareBackend, monitorsChanges: Bool = true) {
+        self.backend = backend
         self.monitorsChanges = monitorsChanges
         let root = RegistryEntry(
             id: 1,
@@ -56,13 +63,13 @@ public final class HardwareRegistry: Sendable {
 
     public func bootstrapIfNeeded() {
         // Queries from other threads wait until the baseline is complete.
-        // The scanner only registers entries; it must not call matchingServices.
+        // Backend startup writes directly to the registry without querying it.
         bootstrapLock.lock()
         defer { bootstrapLock.unlock() }
         guard !state.withLock({ $0.isBootstrapped }) else { return }
-        scanner.populateBaseline(into: self)
+        backend.populateBaseline(into: self)
         state.withLock { $0.isBootstrapped = true }
-        if monitorsChanges { monitor.start(into: self) }
+        if monitorsChanges { backend.startMonitoring(into: self) }
     }
 
     public func rootEntry(in plane: Plane = .service) -> RegistryEntry {
@@ -135,6 +142,30 @@ public final class HardwareRegistry: Sendable {
             return s.subscriptions.values.filter { entry.matches($0.query) }
         }
         guard let listeners, let entry = entry(forPathKey: pathKey) else { return }
+        for sub in listeners {
+            sub.continuation.yield(.propertiesChanged(entry))
+        }
+    }
+
+    internal func refreshService(
+        at pathKey: String,
+        properties: [String: PropertyValue]?,
+        parentPathKey: String
+    ) {
+        let change = state.withLock { s -> (RegistryEntry, [Subscription])? in
+            guard let entry = s.entriesByPath[pathKey], let parent = s.entriesByPath[parentPathKey] else {
+                return nil
+            }
+            let propertiesChanged = properties.map { entry.replaceProperties($0) } ?? false
+            let parentChanged = entry.parent()?.id != parent.id
+            if parentChanged {
+                entry.detachFromParent()
+                parent.attachChild(entry)
+            }
+            guard propertiesChanged || parentChanged else { return nil }
+            return (entry, s.subscriptions.values.filter { entry.matches($0.query) })
+        }
+        guard let (entry, listeners) = change else { return }
         for sub in listeners {
             sub.continuation.yield(.propertiesChanged(entry))
         }
