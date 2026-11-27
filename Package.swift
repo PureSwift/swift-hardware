@@ -25,7 +25,7 @@ let package = Package(
         .target(
             name: "HardwareKit",
             dependencies: [
-                .product(name: "Netlink", package: "Netlink"),
+                .product(name: "Netlink", package: "Netlink", condition: .when(platforms: [.linux])),
                 .product(name: "SystemPackage", package: "swift-system"),
             ],
             swiftSettings: [
@@ -36,10 +36,10 @@ let package = Package(
             name: "HardwareKitDBus",
             dependencies: [
                 "HardwareKit",
-                .product(name: "DBus", package: "DBus"),
-                .product(name: "UPower", package: "DBus"),
-                .product(name: "Login1", package: "DBus"),
-                .product(name: "ScreenSaver", package: "DBus"),
+                .product(name: "DBus", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
+                .product(name: "UPower", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
+                .product(name: "Login1", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
+                .product(name: "ScreenSaver", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
             ],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency")
@@ -51,7 +51,10 @@ let package = Package(
         ),
         .testTarget(
             name: "HardwareKitDBusTests",
-            dependencies: ["HardwareKitDBus", .product(name: "DBus", package: "DBus")]
+            dependencies: [
+                "HardwareKitDBus",
+                .product(name: "DBus", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
+            ]
         ),
     ]
 )
