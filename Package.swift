@@ -36,6 +36,7 @@ let package = Package(
             name: "HardwareKitDBus",
             dependencies: [
                 "HardwareKit",
+                .product(name: "SystemPackage", package: "swift-system"),
                 .product(name: "DBus", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
                 .product(name: "UPower", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
                 .product(name: "Login1", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
@@ -53,6 +54,7 @@ let package = Package(
             name: "HardwareKitDBusTests",
             dependencies: [
                 "HardwareKitDBus",
+                .product(name: "Login1", package: "DBus", condition: .when(platforms: [.linux])),
                 .product(name: "DBus", package: "DBus", condition: .when(platforms: [.macOS, .linux])),
             ]
         ),
