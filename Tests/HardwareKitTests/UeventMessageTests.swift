@@ -63,6 +63,7 @@ struct UeventMessageTests {
         #expect(message?.devpath.hasSuffix("2-1") == true)
     }
 
+    #if os(Linux)
     @Test("NetlinkMonitor routes uevents to registry mutations")
     func monitorAppliesUevents() {
         let registry = HardwareRegistry()
@@ -82,4 +83,5 @@ struct UeventMessageTests {
 
         #expect(registry.entry(forPathKey: "/sys/class/hidraw/hidraw0") == nil)
     }
+    #endif
 }
