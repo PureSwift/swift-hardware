@@ -22,6 +22,11 @@ public struct PowerSourceSnapshot: Sendable, Hashable {
     }
 }
 
+/// Allows a hardware backend to supply power-source snapshots from its platform API.
+protocol PowerSourceBackend: HardwareBackend {
+    func currentPowerSources() -> [PowerSourceSnapshot]?
+}
+
 public protocol SleepAssertionBackend: AnyObject, Sendable {
     func releaseAssertion()
 }
@@ -57,14 +62,14 @@ public struct SleepAssertion: ~Copyable {
 }
 
 public enum PowerManagement {
-    /// Process-wide backend factory installed by `HardwareKitDBus`
-    /// (logind / ScreenSaver inhibit).
+    /// An optional process-wide override for the platform sleep assertion.
     private static let sleepBackendFactory = Mutex<(any SleepAssertionBackendFactory)?>(nil)
 
-    /// Snapshot of every battery/UPS power source in the registry.
+    /// Snapshot of the batteries and UPS devices available to the selected backend.
     public static func currentPowerSources(
         in registry: HardwareRegistry = .shared
     ) -> [PowerSourceSnapshot] {
+        if let sources = registry.backendPowerSources() { return sources }
         let batteries = registry.matchingServices(.matching(className: "IOPMPowerSource"))
         return batteries.map { entry in
             let props = entry.properties()
@@ -78,21 +83,22 @@ public enum PowerManagement {
         }
     }
 
-    /// Installs the process-wide sleep-inhibition backend factory
-    /// (used by `HardwareKitDBus`).
+    /// Overrides sleep inhibition process-wide. Pass nil to restore the platform default.
     public static func setSleepAssertionBackendFactory(
         _ factory: (any SleepAssertionBackendFactory)?
     ) {
         sleepBackendFactory.withLock { $0 = factory }
     }
 
-    /// Creates a sleep assertion (`IOPMAssertionCreateWithName` analogue).
-    /// Without a DBus backend installed this is a no-op lock that still enforces
-    /// balanced create/release semantics.
+    /// Creates an idle-sleep assertion using the installed factory or the platform default.
     public static func createSleepAssertion(reason: String) -> SleepAssertion {
-        guard let factory = sleepBackendFactory.withLock({ $0 }) else {
-            return SleepAssertion(reason: reason)
+        if let factory = sleepBackendFactory.withLock({ $0 }) {
+            return SleepAssertion(reason: reason, backend: factory.makeBackend(reason: reason))
         }
-        return SleepAssertion(reason: reason, backend: factory.makeBackend(reason: reason))
+        #if os(macOS)
+        return SleepAssertion(reason: reason, backend: IOKitPowerProvider.makeSleepAssertion(reason: reason))
+        #else
+        return SleepAssertion(reason: reason)
+        #endif
     }
 }
