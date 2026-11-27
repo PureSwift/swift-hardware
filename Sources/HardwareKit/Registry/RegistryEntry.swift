@@ -61,6 +61,14 @@ public final class RegistryEntry: Sendable, Identifiable {
         }
     }
 
+    internal func replaceProperties(_ properties: [String: PropertyValue]) -> Bool {
+        storage.withLock { state in
+            guard state.properties != properties else { return false }
+            state.properties = properties
+            return true
+        }
+    }
+
     public func parent(in plane: Plane = .service) -> RegistryEntry? {
         storage.withLock { $0.parents[plane]?.value }
     }
