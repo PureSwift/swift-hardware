@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 
 public enum RegistryEvent: Sendable {
@@ -27,8 +28,15 @@ public final class HardwareRegistry: Sendable {
     }
 
     private let state = Mutex(State())
+    private let bootstrapLock = NSLock()
+    private let scanner: SysfsScanner
+    private let monitorsChanges: Bool
+    private let monitor = NetlinkMonitor()
 
-    public init() {
+    /// Use a captured filesystem and disable monitoring for deterministic offline inspection.
+    public init(scanner: SysfsScanner = SysfsScanner(), monitorsChanges: Bool = true) {
+        self.scanner = scanner
+        self.monitorsChanges = monitorsChanges
         let root = RegistryEntry(
             id: 1,
             pathKey: "/",
@@ -47,16 +55,14 @@ public final class HardwareRegistry: Sendable {
     }
 
     public func bootstrapIfNeeded() {
-        let shouldRun = state.withLock { s -> Bool in
-            guard !s.isBootstrapped else { return false }
-            s.isBootstrapped = true
-            return true
-        }
-        guard shouldRun else { return }
-
-        // Cold-plug scan from Linux sysfs + netlink
-        SysfsScanner.populateBaseline(into: self)
-        NetlinkMonitor.shared.start(into: self)
+        // Queries from other threads wait until the baseline is complete.
+        // The scanner only registers entries; it must not call matchingServices.
+        bootstrapLock.lock()
+        defer { bootstrapLock.unlock() }
+        guard !state.withLock({ $0.isBootstrapped }) else { return }
+        scanner.populateBaseline(into: self)
+        state.withLock { $0.isBootstrapped = true }
+        if monitorsChanges { monitor.start(into: self) }
     }
 
     public func rootEntry(in plane: Plane = .service) -> RegistryEntry {
@@ -84,6 +90,11 @@ public final class HardwareRegistry: Sendable {
         let (entry, isNew, listeners) = state.withLock { s -> (RegistryEntry, Bool, [Subscription]) in
             if let existing = s.entriesByPath[pathKey] {
                 existing.updateProperties(properties)
+                let parent = s.entriesByPath[parentPathKey] ?? s.roots[plane]
+                if existing.parent(in: plane)?.id != parent?.id {
+                    existing.detachFromParent(in: plane)
+                    parent?.attachChild(existing, in: plane)
+                }
                 let matchingSubs = s.subscriptions.values.filter { existing.matches($0.query) }
                 return (existing, false, matchingSubs)
             }
@@ -134,7 +145,7 @@ public final class HardwareRegistry: Sendable {
         // (e.g. a net interface unregistered before its sysfs entry existed).
         if pathKey.hasPrefix("/net/interface/") {
             let iface = String(pathKey.dropFirst("/net/interface/".count))
-            state.withLock { s in
+            _ = state.withLock { s in
                 s.bsdNamesByInterface.removeValue(forKey: iface)
             }
         }
@@ -169,6 +180,24 @@ public final class HardwareRegistry: Sendable {
 
     public func firstMatchingService(_ query: ServiceQuery) -> RegistryEntry? {
         matchingServices(query).first
+    }
+
+    /// Atomically reserves one stable BSD name for a Linux interface.
+    public func allocateBSDName(for interfaceName: String, preferred: String? = nil) -> String {
+        state.withLock { state in
+            if let existing = state.bsdNamesByInterface[interfaceName] { return existing }
+            let used = Set(state.bsdNamesByInterface.values)
+            let name: String
+            if let preferred, !used.contains(preferred) {
+                name = preferred
+            } else {
+                var index = 0
+                while used.contains("en\(index)") { index += 1 }
+                name = "en\(index)"
+            }
+            state.bsdNamesByInterface[interfaceName] = name
+            return name
+        }
     }
 
     /// Returns the next unused `en<N>` BSD name for a newly seen network interface.
