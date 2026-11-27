@@ -170,3 +170,11 @@ public final class IOKitHardwareBackend: HardwareBackend {
     }
 }
 #endif
+
+#if os(macOS)
+extension IOKitHardwareBackend: PowerSourceBackend {
+    func currentPowerSources() -> [PowerSourceSnapshot]? {
+        IOKitPowerProvider.currentPowerSources()
+    }
+}
+#endif
