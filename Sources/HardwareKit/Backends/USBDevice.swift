@@ -1,3 +1,4 @@
+#if !os(Android)
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Musl)
@@ -20,6 +21,8 @@ func systemWrite(_ fd: Int32, _ pointer: UnsafeRawPointer?, _ count: Int) -> Int
 func systemRead(_ fd: Int32, _ pointer: UnsafeMutablePointer<UInt8>?, _ count: Int) -> Int {
     read(fd, pointer, count)
 }
+
+#endif
 
 /// USB transfer direction.
 public enum USBDirection: Sendable, Equatable {
@@ -69,6 +72,7 @@ public struct USBControlTransfer: Sendable, Equatable {
     }
 }
 
+#if !os(Android)
 /// `struct usbdevfs_bulktransfer` (24 bytes on 64-bit; Swift's natural layout matches).
 struct USBDevfsBulkTransfer {
     var endpoint: UInt32 = 0
@@ -254,3 +258,4 @@ public struct USBConnection: ~Copyable {
         }
     }
 }
+#endif
