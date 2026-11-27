@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "HardwareKit",
+    name: "swift-hardware",
     platforms: [
         .macOS(.v15)
     ],
@@ -17,6 +17,7 @@ let package = Package(
         ),
     ],
     dependencies: [
+        .package(url: "https://github.com/apple/swift-system.git", from: "1.9.0"),
         .package(url: "https://github.com/PureSwift/Netlink.git", exact: "1.3.2"),
         .package(url: "https://github.com/PureSwift/DBus.git", exact: "0.3.1"),
     ],
@@ -25,6 +26,7 @@ let package = Package(
             name: "HardwareKit",
             dependencies: [
                 .product(name: "Netlink", package: "Netlink"),
+                .product(name: "SystemPackage", package: "swift-system"),
             ],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency")
