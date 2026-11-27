@@ -61,6 +61,10 @@ public final class HardwareRegistry: Sendable {
         }
     }
 
+    func backendPowerSources() -> [PowerSourceSnapshot]? {
+        (backend as? any PowerSourceBackend)?.currentPowerSources()
+    }
+
     public func bootstrapIfNeeded() {
         // Queries from other threads wait until the baseline is complete.
         // Backend startup writes directly to the registry without querying it.
