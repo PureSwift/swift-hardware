@@ -1,3 +1,4 @@
+#if os(Linux)
 import Foundation
 import Netlink
 import Synchronization
@@ -20,7 +21,11 @@ public final class NetlinkMonitor: Sendable {
 
     private let isRunning = Mutex(false)
 
-    public init() {}
+    private let scanner: SysfsScanner
+
+    public init(scanner: SysfsScanner = SysfsScanner()) {
+        self.scanner = scanner
+    }
 
     public func start(into registry: HardwareRegistry) {
         let shouldStart = isRunning.withLock { running -> Bool in
@@ -61,28 +66,28 @@ public final class NetlinkMonitor: Sendable {
 
         switch (message.subsystem, message.action) {
         case ("hidraw", .add), ("hidraw", .change), ("hidraw", .bind):
-            SysfsScanner.populateHIDDevice(named: name, into: registry)
+            scanner.populateHIDDevice(named: name, into: registry)
         case ("hidraw", .remove), ("hidraw", .unbind):
             registry.removeService(pathKey: "/sys/class/hidraw/\(name)")
         case ("power_supply", .add), ("power_supply", .change):
-            SysfsScanner.populatePowerSupply(named: name, into: registry)
+            scanner.populatePowerSupply(named: name, into: registry)
         case ("power_supply", .remove):
             registry.removeService(pathKey: "/sys/class/power_supply/\(name)")
         case ("usb", .add), ("usb", .change):
             // Interface uevents ("1-1:1.0") belong to their parent device entry.
             if !name.contains(":") {
-                SysfsScanner.populateUSBDevice(named: name, into: registry)
+                scanner.populateUSBDevice(named: name, into: registry)
             }
         case ("usb", .remove):
             if !name.contains(":") {
                 registry.removeService(pathKey: "/sys/bus/usb/devices/\(name)")
             }
         case ("tty", .add), ("tty", .change):
-            SysfsScanner.populateSerialDevice(named: name, into: registry)
+            scanner.populateSerialDevice(named: name, into: registry)
         case ("tty", .remove):
             registry.removeService(pathKey: "/sys/class/tty/\(name)")
         case ("net", .add), ("net", .change):
-            SysfsScanner.populateNetworkInterface(
+            scanner.populateNetworkInterface(
                 named: name,
                 into: registry,
                 bsdName: registry.bsdName(for: name)
@@ -121,7 +126,7 @@ public final class NetlinkMonitor: Sendable {
         case .newLink:
             guard message.interfaceName != "lo" else { return }
             if registry.entry(forPathKey: pathKey) == nil {
-                SysfsScanner.populateNetworkInterface(
+                scanner.populateNetworkInterface(
                     named: message.interfaceName,
                     into: registry,
                     bsdName: registry.bsdName(for: message.interfaceName)
@@ -148,3 +153,4 @@ public final class NetlinkMonitor: Sendable {
         devpath.split(separator: "/").last.map(String.init) ?? devpath
     }
 }
+#endif
