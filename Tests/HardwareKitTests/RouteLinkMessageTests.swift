@@ -100,6 +100,7 @@ struct RouteLinkMessageTests {
         #expect(RouteLinkMessage.parse(data).isEmpty)
     }
 
+    #if os(Linux)
     @Test("Monitor updates LinkStatus on live entries")
     func monitorUpdatesCarrier() {
         let registry = HardwareRegistry()
@@ -133,4 +134,5 @@ struct RouteLinkMessageTests {
         )
         #expect(registry.entry(forPathKey: "/net/interface/enp0s3") == nil)
     }
+    #endif
 }
