@@ -4,10 +4,8 @@ import Synchronization
 
 /// Bridges `PureSwift/Netlink` (`NETLINK_KOBJECT_UEVENT` & `NETLINK_ROUTE`) into `HardwareRegistry`.
 ///
-/// Startup is race-free by construction: `bootstrapIfNeeded()` performs the synchronous
-/// cold-plug `/sys` scan *before* the monitor tasks spawn, and every registry mutation is
-/// idempotent (`registerService` updates in place), so a uevent racing the tail of the
-/// cold-plug scan is harmless.
+/// The baseline scan currently precedes subscription. Subscribe-before-scan
+/// buffering and route dumps remain part of the Phase 2 startup work.
 public final class NetlinkMonitor: Sendable {
     public static let shared = NetlinkMonitor()
 
@@ -121,22 +119,28 @@ public final class NetlinkMonitor: Sendable {
             registry.removeService(pathKey: pathKey)
             registry.removeService(pathKey: "/net/controller/\(message.interfaceName)")
         case .newLink:
-            if registry.entry(forPathKey: pathKey) != nil {
-                registry.updateProperties(
-                    [
-                        "LinkStatus": .string(message.isCarrierUp ? "Up" : "Down"),
-                        "LinkActive": .bool(message.isCarrierUp)
-                    ],
-                    forServiceAt: pathKey
-                )
-            } else if message.interfaceName != "lo" {
-                // First sighting (e.g. monitor started after ifup); pull details from sysfs.
+            guard message.interfaceName != "lo" else { return }
+            if registry.entry(forPathKey: pathKey) == nil {
                 SysfsScanner.populateNetworkInterface(
                     named: message.interfaceName,
                     into: registry,
                     bsdName: registry.bsdName(for: message.interfaceName)
                 )
             }
+            var properties: [String: PropertyValue] = [
+                "LinkStatus": .string(message.isCarrierUp ? "Up" : "Down"),
+                "LinkActive": .bool(message.isCarrierUp),
+                "InterfaceIndex": .uint(UInt64(message.interfaceIndex)),
+                "InterfaceEnabled": .bool(message.isAdminUp)
+            ]
+            if let address = message.macAddress, address.count == 6 {
+                properties["IOMACAddress"] = .data(address)
+                registry.updateProperties(
+                    ["IOMACAddress": .data(address)],
+                    forServiceAt: "/net/controller/\(message.interfaceName)"
+                )
+            }
+            registry.updateProperties(properties, forServiceAt: pathKey)
         }
     }
 
