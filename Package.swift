@@ -17,10 +17,8 @@ let package = Package(
         ),
     ],
     dependencies: [
-        // Local clone with Socket-main (typed throws) conformance fixes;
-        // switch back to PureSwift/Netlink once the fix lands upstream.
-        .package(path: "../Netlink"),
-        .package(url: "https://github.com/PureSwift/DBus.git", branch: "master"),
+        .package(url: "https://github.com/PureSwift/Netlink.git", exact: "1.3.2"),
+        .package(url: "https://github.com/PureSwift/DBus.git", exact: "0.3.1"),
     ],
     targets: [
         .target(
@@ -37,6 +35,9 @@ let package = Package(
             dependencies: [
                 "HardwareKit",
                 .product(name: "DBus", package: "DBus"),
+                .product(name: "UPower", package: "DBus"),
+                .product(name: "Login1", package: "DBus"),
+                .product(name: "ScreenSaver", package: "DBus"),
             ],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency")
@@ -45,6 +46,10 @@ let package = Package(
         .testTarget(
             name: "HardwareKitTests",
             dependencies: ["HardwareKit"]
+        ),
+        .testTarget(
+            name: "HardwareKitDBusTests",
+            dependencies: ["HardwareKitDBus", .product(name: "DBus", package: "DBus")]
         ),
     ]
 )
