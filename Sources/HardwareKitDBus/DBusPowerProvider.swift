@@ -1,7 +1,10 @@
 import DBus
 import Foundation
 import HardwareKit
+import Login1
+import ScreenSaver
 import Synchronization
+import UPower
 
 /// Bridges `PureSwift/DBus` (`org.freedesktop.UPower`, `org.freedesktop.login1`,
 /// `org.freedesktop.ScreenSaver`) into `HardwareRegistry` and `PowerManagement`
@@ -45,29 +48,24 @@ public final class DBusPowerProvider: Sendable {
     /// `DisplayDevice` into the registry's battery entry (or the root domain
     /// when no sysfs battery exists).
     public func refreshPowerSources(on connection: DBusConnection, registry: HardwareRegistry) async {
-        guard let reply = try? await connection.callMethod(
-            destination: DBusBusName(rawValue: "org.freedesktop.UPower")!,
-            path: DBusObjectPath(rawValue: "/org/freedesktop/UPower/devices/DisplayDevice")!,
-            interface: DBusInterface(rawValue: "org.freedesktop.DBus.Properties")!,
-            method: DBusMember(rawValue: "GetAll")!,
-            arguments: [.string("org.freedesktop.UPower.Device")],
-            timeout: .seconds(5)
-        ), reply.count == 1 else {
-            return
-        }
+        guard let device = try? UPower.Device(
+            connection: connection,
+            path: "/org/freedesktop/UPower/devices/DisplayDevice"
+        ), let values = try? await device.properties() else { return }
 
         var properties: [String: PropertyValue] = [:]
-        if case .dictionary(let dict)? = reply.first {
-            for entry in dict {
-                guard case .string(let name) = entry.key,
-                    case .variant(let variant) = entry.value else { continue }
-                switch variant.element {
-                case .boolean(let value): properties[name] = .bool(value)
-                case .uint32(let value): properties[name] = .uint(UInt64(value))
-                case .int64(let value): properties[name] = .int(value)
-                case .double(let value): properties[name] = .int(Int64(value))
-                default: break
+        for (name, value) in values {
+            switch value {
+            case .boolean(let value): properties[name] = .bool(value)
+            case .uint32(let value): properties[name] = .uint(UInt64(value))
+            case .int64(let value): properties[name] = .int(value)
+            case .double(let value):
+                // Preserve the existing integer representation without trapping on
+                // non-finite or out-of-range values received from the service.
+                if let integer = Int64(exactly: value.rounded(.towardZero)) {
+                    properties[name] = .int(integer)
                 }
+            default: break
             }
         }
         guard !properties.isEmpty else { return }
@@ -85,14 +83,12 @@ public final class DBusPowerProvider: Sendable {
     }
 
     private func subscribeToUPowerChanges(on connection: DBusConnection, registry: HardwareRegistry) {
-        let rule = DBusMatchRule(
-            type: .signal,
-            interface: DBusInterface(rawValue: "org.freedesktop.DBus.Properties")!,
-            member: DBusMember(rawValue: "PropertiesChanged")!,
-            pathNamespace: DBusObjectPath(rawValue: "/org/freedesktop/UPower")!
-        )
+        guard let device = try? UPower.Device(
+            connection: connection,
+            path: "/org/freedesktop/UPower/devices/DisplayDevice"
+        ) else { return }
         Task.detached(priority: .utility) { [weak self] in
-            guard let stream = try? await connection.signals(matching: rule) else { return }
+            guard let stream = try? await device.propertyChanges() else { return }
             for await _ in stream {
                 guard let self else { return }
                 // Coalesce bursts of PropertiesChanged into one refresh.
@@ -125,16 +121,15 @@ public final class DBusPowerProvider: Sendable {
     }
 
     private func subscribeToPrepareForSleep(on connection: DBusConnection, registry: HardwareRegistry) {
-        let rule = DBusMatchRule(
-            type: .signal,
-            sender: DBusBusName(rawValue: "org.freedesktop.login1")!,
-            interface: DBusInterface(rawValue: "org.freedesktop.login1.Manager")!,
-            member: DBusMember(rawValue: "PrepareForSleep")!
-        )
+        guard let manager = try? Login1.Manager(connection: connection) else { return }
         Task.detached(priority: .utility) { [weak self] in
-            guard let stream = try? await connection.signals(matching: rule) else { return }
+            guard let stream = try? await manager.signals() else { return }
             for await signal in stream {
-                guard case .boolean(let isSleeping)? = signal.arguments.first else { continue }
+                // The generated client scopes the stream to the manager's owner,
+                // path, and interface; select and validate the sleep signal here.
+                guard signal.member?.rawValue == "PrepareForSleep",
+                      signal.arguments.count == 1,
+                      case .boolean(let isSleeping)? = signal.arguments.first else { continue }
                 registry.updateProperties(
                     ["PrepareForSleep": .bool(isSleeping)],
                     forServiceAt: "/power/root"
@@ -161,46 +156,25 @@ public final class DBusPowerProvider: Sendable {
 
     /// One `org.freedesktop.ScreenSaver.Inhibit` cookie per assertion.
     private final class ScreenSaverInhibit: SleepAssertionBackend {
-        private let connection: DBusConnection
-        private let state = Mutex<State>(State())
+        private let client: ScreenSaver
+        private let state = Mutex(ScreenSaverAssertionState())
 
-        private struct State {
-            var cookie: UInt32?
-            var isReleased = false
-        }
-
-        init(connection: DBusConnection, applicationName: String, reason: String) {
-            self.connection = connection
+        init(client: ScreenSaver, applicationName: String, reason: String) {
+            self.client = client
             Task.detached(priority: .utility) {
-                guard let reply = try? await connection.callMethod(
-                    destination: DBusBusName(rawValue: "org.freedesktop.ScreenSaver")!,
-                    path: DBusObjectPath(rawValue: "/org/freedesktop/ScreenSaver")!,
-                    interface: DBusInterface(rawValue: "org.freedesktop.ScreenSaver")!,
-                    method: DBusMember(rawValue: "Inhibit")!,
-                    arguments: [.string(applicationName), .string(reason)],
-                    timeout: .seconds(5)
-                ), case .uint32(let cookie)? = reply.first else {
-                    return
-                }
+                guard let cookie = try? await client.inhibit(
+                    applicationName: applicationName, reason: reason
+                ) else { return }
                 // Release may already have been requested while the reply was in flight.
-                let unblock = self.state.withLock { state -> Bool in
-                    guard state.cookie == nil else { return false }
-                    state.cookie = cookie
-                    return !state.isReleased
-                }
-                if unblock {
+                let releaseImmediately = self.state.withLock { $0.receive(cookie: cookie) }
+                if releaseImmediately {
                     self.uninhibit(cookie: cookie)
                 }
             }
         }
 
         func releaseAssertion() {
-            let cookie = state.withLock { state -> UInt32? in
-                state.isReleased = true
-                let cookie = state.cookie
-                state.cookie = nil
-                return cookie
-            }
+            let cookie = state.withLock { $0.release() }
             if let cookie {
                 uninhibit(cookie: cookie)
             }
@@ -208,14 +182,7 @@ public final class DBusPowerProvider: Sendable {
 
         private func uninhibit(cookie: UInt32) {
             Task.detached(priority: .utility) {
-                try? await self.connection.callMethod(
-                    destination: DBusBusName(rawValue: "org.freedesktop.ScreenSaver")!,
-                    path: DBusObjectPath(rawValue: "/org/freedesktop/ScreenSaver")!,
-                    interface: DBusInterface(rawValue: "org.freedesktop.ScreenSaver")!,
-                    method: DBusMember(rawValue: "UnInhibit")!,
-                    arguments: [.uint32(cookie)],
-                    timeout: .seconds(5)
-                )
+                try? await self.client.unInhibit(cookie: cookie)
             }
         }
     }
@@ -224,11 +191,12 @@ public final class DBusPowerProvider: Sendable {
         let provider: DBusPowerProvider
 
         func makeBackend(reason: String) -> any SleepAssertionBackend {
-            guard let connection = provider.sessionConnection.withLock({ $0 }) else {
+            guard let connection = provider.sessionConnection.withLock({ $0 }),
+                  let client = try? ScreenSaver(connection: connection) else {
                 return NoOpSleepAssertionBackend()
             }
             return ScreenSaverInhibit(
-                connection: connection,
+                client: client,
                 applicationName: ProcessInfo.processInfo.processName,
                 reason: reason
             )
@@ -239,4 +207,23 @@ public final class DBusPowerProvider: Sendable {
 /// Used when the session bus was unavailable at registration time.
 final class NoOpSleepAssertionBackend: SleepAssertionBackend, Sendable {
     func releaseAssertion() {}
+}
+
+/// Serializes the asynchronous Inhibit reply with synchronous assertion release.
+struct ScreenSaverAssertionState: Sendable {
+    private var cookie: UInt32?
+    private var isReleased = false
+
+    /// Returns true when a late reply must be released immediately.
+    mutating func receive(cookie: UInt32) -> Bool {
+        guard !isReleased else { return true }
+        self.cookie = cookie
+        return false
+    }
+
+    mutating func release() -> UInt32? {
+        isReleased = true
+        defer { cookie = nil }
+        return cookie
+    }
 }
