@@ -1,3 +1,4 @@
+#if os(Linux) || os(macOS)
 import DBus
 import Foundation
 import HardwareKit
@@ -227,3 +228,4 @@ struct ScreenSaverAssertionState: Sendable {
         return cookie
     }
 }
+#endif
