@@ -1,3 +1,4 @@
+#if os(Linux) || os(macOS)
 import DBus
 import Foundation
 import HardwareKit
@@ -64,3 +65,4 @@ struct DBusPowerProviderWireTests {
         }
     }
 }
+#endif
