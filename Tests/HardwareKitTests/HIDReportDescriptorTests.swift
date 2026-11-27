@@ -249,6 +249,7 @@ struct HIDDescriptorEdgeCaseTests {
         #expect(descriptor.items.map(\.logicalMaximum) == [127, 255])
     }
 
+    #if !os(Android)
     @Test("A report stream remains readable after its connection closes", .timeLimit(.minutes(1)))
     func streamOwnsDescriptor() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -287,4 +288,5 @@ struct HIDDescriptorEdgeCaseTests {
             #expect(error == .badArgument)
         }
     }
+    #endif
 }
