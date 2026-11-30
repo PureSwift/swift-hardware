@@ -420,14 +420,27 @@ public struct SysfsScanner: Sendable {
     // MARK: - Network Interfaces
 
     /// Registers Ethernet-like interfaces, numbering them as Darwin numbers
-    /// its ports: hardware devices before virtual ones (bridges, veth pairs),
-    /// each by name, so `en0` is a real port with a MAC address when there is one.
+    /// its ports: hardware devices first, then virtual ones with an address
+    /// (bridges, veth pairs), then the rest (such as the zero-address
+    /// `gretap0` and `erspan0` fallback tunnels), each by name, so `en0` is a
+    /// port with a MAC address whenever there is one.
     func populateNetworkInterfaces(into registry: HardwareRegistry) {
         let ports = listDirectory("/sys/class/net").filter(isNetworkPort)
-        let ordered = ports.sorted { (isHardwarePort($0) ? 0 : 1, $0) < (isHardwarePort($1) ? 0 : 1, $1) }
+        func rank(_ iface: String) -> Int {
+            if isHardwarePort(iface) { return 0 }
+            return macAddress(of: iface) == nil ? 2 : 1
+        }
+        let ordered = ports.sorted { (rank($0), $0) < (rank($1), $1) }
         for iface in ordered {
             populateNetworkInterface(named: iface, into: registry, bsdName: nil)
         }
+    }
+
+    /// The interface's six-byte address, or nil when it has none or it is zero.
+    func macAddress(of iface: String) -> [UInt8]? {
+        guard let text = readTrimmed("/sys/class/net/\(iface)/address"),
+              let bytes = parseMACAddress(text), bytes.contains(where: { $0 != 0 }) else { return nil }
+        return bytes
     }
 
     /// Whether a `/sys/class/net` entry is an interface Darwin would present as
@@ -459,10 +472,7 @@ public struct SysfsScanner: Sendable {
     ) {
         let netBase = "/sys/class/net"
         guard isNetworkPort(iface) else { return }
-        var macBytes: [UInt8] = []
-        if let macStr = readTrimmed("\(netBase)/\(iface)/address"), macStr != "00:00:00:00:00:00" {
-            macBytes = parseMACAddress(macStr) ?? []
-        }
+        let macBytes = macAddress(of: iface) ?? []
 
         let carrierUp = (readTrimmed("\(netBase)/\(iface)/carrier") == "1")
 
