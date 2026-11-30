@@ -419,10 +419,35 @@ public struct SysfsScanner: Sendable {
 
     // MARK: - Network Interfaces
 
+    /// Registers Ethernet-like interfaces, numbering them as Darwin numbers
+    /// its ports: hardware devices before virtual ones (bridges, veth pairs),
+    /// each by name, so `en0` is a real port with a MAC address when there is one.
     func populateNetworkInterfaces(into registry: HardwareRegistry) {
-        for iface in listDirectory("/sys/class/net") where iface != "lo" {
+        let ports = listDirectory("/sys/class/net").filter(isNetworkPort)
+        let ordered = ports.sorted { (isHardwarePort($0) ? 0 : 1, $0) < (isHardwarePort($1) ? 0 : 1, $1) }
+        for iface in ordered {
             populateNetworkInterface(named: iface, into: registry, bsdName: nil)
         }
+    }
+
+    /// Whether a `/sys/class/net` entry is an interface Darwin would present as
+    /// `IOEthernetInterface` or `IO80211Interface`: a device directory (not a
+    /// control file such as `bonding_masters`) whose link type, when the kernel
+    /// reports one, is Ethernet (`ARPHRD_ETHER`, 1) or 802.11 (801). Tunnels
+    /// (GRE, SIT, IPIP, ERSPAN) and loopback have other types.
+    func isNetworkPort(_ iface: String) -> Bool {
+        guard iface != "lo", !iface.contains("/") else { return false }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: hostPath("/sys/class/net/\(iface)"), isDirectory: &isDirectory),
+              isDirectory.boolValue else { return false }
+        guard let type = readTrimmed("/sys/class/net/\(iface)/type") else { return true }
+        return type == "1" || type == "801"
+    }
+
+    /// Whether the interface belongs to a hardware device rather than a
+    /// virtual one: only hardware interfaces have a `device` link.
+    func isHardwarePort(_ iface: String) -> Bool {
+        FileManager.default.fileExists(atPath: hostPath("/sys/class/net/\(iface)/device"))
     }
 
     /// Registers (or refreshes) the controller + interface pair for a Linux netdev.
@@ -433,8 +458,7 @@ public struct SysfsScanner: Sendable {
         bsdName: String?
     ) {
         let netBase = "/sys/class/net"
-        guard iface != "lo", !iface.contains("/"),
-              FileManager.default.fileExists(atPath: hostPath("\(netBase)/\(iface)")) else { return }
+        guard isNetworkPort(iface) else { return }
         var macBytes: [UInt8] = []
         if let macStr = readTrimmed("\(netBase)/\(iface)/address"), macStr != "00:00:00:00:00:00" {
             macBytes = parseMACAddress(macStr) ?? []
