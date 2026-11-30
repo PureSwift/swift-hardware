@@ -129,6 +129,25 @@ struct PhaseOneTests {
         }
     }
 
+    /// A container has no hardware port: its veth comes before the
+    /// Ethernet-carrying fallback tunnels, whose addresses are zero.
+    @Test func en0IsTheAddressedPortWithoutHardware() throws {
+        let fixture = try LinuxFixture()
+        for tunnel in ["erspan0", "gretap0"] {
+            try fixture.write("sys/class/net/\(tunnel)/type", "1")
+            try fixture.write("sys/class/net/\(tunnel)/address", "00:00:00:00:00:00")
+        }
+        try fixture.write("sys/class/net/eth0/type", "1")
+        try fixture.write("sys/class/net/eth0/address", "e2:3e:e9:e0:95:05")
+        let registry = fixture.registry
+        let en0 = try #require(registry.firstMatchingService(.matching(bsdName: "en0")))
+        #expect(en0.property(forKey: "LinuxInterfaceName") == .string("eth0"))
+        #expect(en0.property(forKey: "IOMACAddress") == .data([0xe2, 0x3e, 0xe9, 0xe0, 0x95, 0x05]))
+        #expect(registry.bsdName(for: "erspan0") == "en1")
+        #expect(registry.bsdName(for: "gretap0") == "en2")
+        #expect(registry.entry(forPathKey: "/net/interface/erspan0")?.property(forKey: "IOMACAddress") == nil)
+    }
+
     @Test func concurrentBootstrapAndBSDAllocation() async throws {
         let fixture = try LinuxFixture()
         try fixture.write("etc/machine-id", "0123456789abcdef0123456789abcdef")
