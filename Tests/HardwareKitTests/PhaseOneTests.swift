@@ -104,6 +104,31 @@ struct PhaseOneTests {
         #expect(registry.entry(forPathKey: "/net/interface/missing") == nil)
     }
 
+    /// A container's /sys/class/net: a bonding control file, tunnels with
+    /// zero addresses, a bridge and the hardware port, whose name sorts last.
+    @Test func en0IsTheHardwareEthernetPort() throws {
+        let fixture = try LinuxFixture()
+        try fixture.write("sys/class/net/bonding_masters", "")
+        for (tunnel, type) in [("erspan0", "823"), ("gre0", "778"), ("sit0", "776")] {
+            try fixture.write("sys/class/net/\(tunnel)/type", type)
+            try fixture.write("sys/class/net/\(tunnel)/address", "00:00:00:00")
+        }
+        try fixture.write("sys/class/net/br0/type", "1")
+        try fixture.write("sys/class/net/br0/address", "02:42:ac:11:00:01")
+        try fixture.write("sys/class/net/wlp2s0/type", "1")
+        try fixture.write("sys/class/net/wlp2s0/address", "52:54:00:12:34:56")
+        try fixture.write("sys/class/net/wlp2s0/device/uevent", "DRIVER=iwlwifi\n")
+        let registry = fixture.registry
+        let en0 = try #require(registry.firstMatchingService(.matching(bsdName: "en0")))
+        #expect(en0.property(forKey: "LinuxInterfaceName") == .string("wlp2s0"))
+        #expect(en0.property(forKey: "IOMACAddress") == .data([0x52, 0x54, 0, 0x12, 0x34, 0x56]))
+        #expect(registry.bsdName(for: "br0") == "en1")
+        #expect(registry.matchingServices(.matching(className: "IOEthernetInterface")).count == 2)
+        for ignored in ["bonding_masters", "erspan0", "gre0", "sit0"] {
+            #expect(registry.entry(forPathKey: "/net/interface/\(ignored)") == nil)
+        }
+    }
+
     @Test func concurrentBootstrapAndBSDAllocation() async throws {
         let fixture = try LinuxFixture()
         try fixture.write("etc/machine-id", "0123456789abcdef0123456789abcdef")
