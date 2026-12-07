@@ -131,24 +131,19 @@ struct HIDReportDescriptorTests {
         #expect(descriptor.items.count == 1)
     }
 
-    @Test("Parses Linux input_event stream (64-bit layout)")
+    @Test("Parses Linux input_event stream in the host layout")
     func inputEvents() {
         var data = [UInt8]()
-        func append64(_ value: UInt64, into data: inout [UInt8]) {
-            for shift in stride(from: 0, to: 64, by: 8) {
-                data.append(UInt8((value >> UInt64(shift)) & 0xFF))
-            }
+        // In the host's byte order and word size, as the kernel writes them.
+        func append<T>(_ value: T, into data: inout [UInt8]) {
+            withUnsafeBytes(of: value) { data += $0 }
         }
-        append64(1_700_000_000, into: &data)  // tv_sec
-        append64(500, into: &data)  // tv_usec
-        data.append(0x01)  // EV_KEY
-        data.append(0x00)
-        data.append(0x10)  // BTN_LEFT = 0x110
-        data.append(0x01)
-        data.append(0x01)  // value = 1 (down)
-        data.append(0x00)
-        data.append(0x00)
-        data.append(0x00)
+        append(UInt(1_700_000_000), into: &data)  // time: seconds
+        append(UInt(500), into: &data)  // time: microseconds
+        append(UInt16(0x01), into: &data)  // EV_KEY
+        append(UInt16(0x110), into: &data)  // BTN_LEFT
+        append(Int32(1), into: &data)  // value = 1 (down)
+        #expect(data.count == HIDInputEvent.size)
 
         let events = HIDInputEvent.parse(data)
         #expect(events.count == 1)
