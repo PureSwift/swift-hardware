@@ -46,16 +46,13 @@ struct RouteLinkMessageTests {
         return data
     }
 
+    // In the host's byte order, as the kernel writes them.
     private func append16(_ data: inout [UInt8], _ value: UInt16) {
-        data.append(UInt8(value & 0xFF))
-        data.append(UInt8(value >> 8))
+        withUnsafeBytes(of: value) { data += $0 }
     }
 
     private func append32(_ data: inout [UInt8], _ value: UInt32) {
-        data.append(UInt8(value & 0xFF))
-        data.append(UInt8((value >> 8) & 0xFF))
-        data.append(UInt8((value >> 16) & 0xFF))
-        data.append(UInt8((value >> 24) & 0xFF))
+        withUnsafeBytes(of: value) { data += $0 }
     }
 
     @Test("Parses RTM_NEWLINK with carrier up")
