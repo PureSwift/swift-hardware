@@ -177,8 +177,9 @@ public struct HIDReportDescriptor: Sendable, Equatable {
 
 // MARK: - Linux input_event (/dev/input/event*)
 
-/// A decoded `struct input_event` from `/dev/input/event*` (64-bit layout:
-/// `timeval` 16 bytes + `type` u16 + `code` u16 + `value` i32 = 24 bytes).
+/// A decoded `struct input_event` from `/dev/input/event*`: its time, two
+/// `unsigned long`s (16 bytes on 64-bit hosts, 8 on 32-bit ones), then
+/// `type` u16 + `code` u16 + `value` i32, in the host's byte order.
 public struct HIDInputEvent: Sendable, Equatable {
     public let type: UInt16
     public let code: UInt16
@@ -190,7 +191,10 @@ public struct HIDInputEvent: Sendable, Equatable {
         self.value = value
     }
 
-    public static let size = 24
+    /// The time's size: seconds and microseconds, each an `unsigned long`.
+    static let timeSize = 2 * MemoryLayout<UInt>.size
+
+    public static let size = timeSize + 8
 
     /// Standard event types (`EV_*`).
     public static let evSyn: UInt16 = 0x00
@@ -203,11 +207,11 @@ public struct HIDInputEvent: Sendable, Equatable {
         var events: [HIDInputEvent] = []
         var offset = 0
         while offset + HIDInputEvent.size <= bytes.count {
-            // Skip the 16-byte timeval; read type/code/value little-endian.
-            let type = UInt16(bytes[offset + 16]) | (UInt16(bytes[offset + 17]) << 8)
-            let code = UInt16(bytes[offset + 18]) | (UInt16(bytes[offset + 19]) << 8)
-            let value = Int32(bytes[offset + 20]) | (Int32(bytes[offset + 21]) << 8)
-                | (Int32(bytes[offset + 22]) << 16) | (Int32(bytes[offset + 23]) << 24)
+            // Skip the time; read type/code/value in the host's byte order.
+            let fields = offset + HIDInputEvent.timeSize
+            let type = bytes.hostInteger(at: fields, as: UInt16.self)
+            let code = bytes.hostInteger(at: fields + 2, as: UInt16.self)
+            let value = bytes.hostInteger(at: fields + 4, as: Int32.self)
             events.append(HIDInputEvent(type: type, code: code, value: value))
             offset += HIDInputEvent.size
         }
