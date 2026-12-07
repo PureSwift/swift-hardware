@@ -56,16 +56,19 @@ extension RouteLinkMessage {
         var offset = 0
 
         while offset + NetlinkConstants.netlinkMessageHeaderSize <= data.count {
-            let length = UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
-                | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
+            // Netlink headers are in the host's byte order.
+            let length = data.hostInteger(at: offset, as: UInt32.self)
             let messageStart = offset
             offset += NetlinkConstants.netlinkMessageHeaderSize
 
+            // A length past Int's range (on 32-bit hosts) is as invalid as
+            // one past the datagram.
             guard length >= NetlinkConstants.netlinkMessageHeaderSize,
-                Int(length) <= data.count - messageStart else { break }
-            let bodyEnd = messageStart + Int(length)
+                let messageLength = Int(exactly: length),
+                messageLength <= data.count - messageStart else { break }
+            let bodyEnd = messageStart + messageLength
 
-            let messageType = UInt16(data[messageStart + 4]) | (UInt16(data[messageStart + 5]) << 8)
+            let messageType = data.hostInteger(at: messageStart + 4, as: UInt16.self)
             let kind: Kind
             switch messageType {
             case NetlinkConstants.rtmNewLink: kind = .newLink
@@ -81,10 +84,8 @@ extension RouteLinkMessage {
             }
 
             // struct ifinfomsg: skip family (1) + pad (1) + type (2).
-            let ifindex = UInt32(data[offset + 4]) | (UInt32(data[offset + 5]) << 8)
-                | (UInt32(data[offset + 6]) << 16) | (UInt32(data[offset + 7]) << 24)
-            let flags = UInt32(data[offset + 8]) | (UInt32(data[offset + 9]) << 8)
-                | (UInt32(data[offset + 10]) << 16) | (UInt32(data[offset + 11]) << 24)
+            let ifindex = data.hostInteger(at: offset + 4, as: UInt32.self)
+            let flags = data.hostInteger(at: offset + 8, as: UInt32.self)
             var attributeOffset = offset + NetlinkConstants.ifinfoMessageSize
             offset = bodyEnd
 
@@ -92,8 +93,8 @@ extension RouteLinkMessage {
             var interfaceName = ""
             var macAddress: [UInt8]? = nil
             while attributeOffset + 4 <= bodyEnd {
-                let attrLength = Int(UInt16(data[attributeOffset]) | (UInt16(data[attributeOffset + 1]) << 8))
-                let attrType = UInt16(data[attributeOffset + 2]) | (UInt16(data[attributeOffset + 3]) << 8)
+                let attrLength = Int(data.hostInteger(at: attributeOffset, as: UInt16.self))
+                let attrType = data.hostInteger(at: attributeOffset + 2, as: UInt16.self)
                 guard attrLength >= 4, attributeOffset + attrLength <= bodyEnd else { break }
                 let payload = data[(attributeOffset + 4)..<(attributeOffset + attrLength)]
                 switch attrType {
