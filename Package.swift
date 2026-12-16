@@ -19,7 +19,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-system.git", from: "1.9.0"),
-        .package(url: "https://github.com/PureSwift/Netlink.git", exact: "1.3.2"),
+        .package(url: "https://github.com/PureSwift/Netlink.git", exact: "1.3.3"),
         .package(url: "https://github.com/PureSwift/DBus.git", exact: "0.3.1"),
     ],
     targets: [
