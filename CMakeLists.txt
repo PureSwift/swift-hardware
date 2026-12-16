@@ -15,7 +15,7 @@ if(POLICY CMP0157)
 endif()
 
 project(HardwareKit
-  LANGUAGES Swift)
+  LANGUAGES C Swift)
 
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 option(HARDWAREKIT_BUILD_DBUS "Build HardwareKitDBus, over the DBus library" ON)

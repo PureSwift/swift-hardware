@@ -1,4 +1,21 @@
+# Also for programs that can't link Swift. Static, with its header and module
+# map installed beside the Swift modules, which import it.
+add_library(CHardwareVolumes STATIC CHardwareVolumes/volumes.c)
+target_include_directories(CHardwareVolumes PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/CHardwareVolumes/include)
+set_target_properties(CHardwareVolumes PROPERTIES
+  C_STANDARD 11
+  C_EXTENSIONS ON
+  POSITION_INDEPENDENT_CODE ON)
+install(TARGETS CHardwareVolumes
+  ARCHIVE DESTINATION ${HARDWAREKIT_INSTALL_LIBDIR})
+install(FILES
+    CHardwareVolumes/include/CHardwareVolumes.h
+    CHardwareVolumes/include/module.modulemap
+  DESTINATION ${HARDWAREKIT_INSTALL_SWIFTMODULEDIR}/CHardwareVolumes)
+
 hardwarekit_add_library(HardwareKit)
+target_link_libraries(HardwareKit PRIVATE CHardwareVolumes)
 target_link_libraries(HardwareKit PUBLIC System)
 if(CMAKE_SYSTEM_NAME STREQUAL Linux)
   target_link_libraries(HardwareKit PUBLIC Netlink)

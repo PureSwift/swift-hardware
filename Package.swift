@@ -13,6 +13,10 @@ let package = Package(
             targets: ["HardwareKit"]
         ),
         .library(
+            name: "CHardwareVolumes",
+            targets: ["CHardwareVolumes"]
+        ),
+        .library(
             name: "HardwareKitDBus",
             targets: ["HardwareKitDBus"]
         ),
@@ -24,8 +28,12 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CHardwareVolumes"
+        ),
+        .target(
             name: "HardwareKit",
             dependencies: [
+                "CHardwareVolumes",
                 .product(name: "Netlink", package: "Netlink", condition: .when(platforms: [.linux])),
                 .product(name: "SystemPackage", package: "swift-system"),
             ],

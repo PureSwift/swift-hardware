@@ -1,0 +1,4 @@
+module CHardwareVolumes {
+    header "CHardwareVolumes.h"
+    export *
+}
