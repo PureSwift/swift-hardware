@@ -11,3 +11,5 @@ HardwareKit provides a shared Swift hardware registry with a backend selected at
 `HardwareRegistry()` selects the platform backend. Pass `monitorsChanges: false` for a one-time snapshot, or provide a custom `HardwareBackend` with `HardwareRegistry(backend:)`. To inspect a captured Linux filesystem, pass a `SysfsScanner(rootPath:)` and disable monitoring.
 
 On macOS, `PowerManagement.currentPowerSources()` reads battery and UPS status directly from IOKit. Capacity values use the units reported by each source. `PowerManagement.createSleepAssertion(reason:)` holds a native idle-sleep assertion until the returned handle is released or deinitialized.
+
+`SystemInformation.read()` reports a Linux computer's model, processor and memory, and `Backlight` its screen and keyboard lights. In `HardwareKitDBus`, `PowerClient` reads the battery, power modes, charge limit and whether the computer can sleep, and changes them and the lights' brightness; `ClockClient` reads and sets the time, time zone and network time through `timedate1`.
