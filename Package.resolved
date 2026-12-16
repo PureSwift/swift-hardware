@@ -1,13 +1,13 @@
 {
-  "originHash" : "e98983d589d6c6640566abb46685f2f409df7ba2275fa42f87dd2e0c9429e3fa",
+  "originHash" : "2922758735b2f06ba752dc6d99778f36f92a9955879246c638891537906e0ce6",
   "pins" : [
     {
       "identity" : "dbus",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/PureSwift/DBus.git",
       "state" : {
-        "revision" : "57a53fb33911924520d188afc66eaf588b3817a3",
-        "version" : "0.3.1"
+        "revision" : "4adea5311a3a10b502674ad7fa11fa5666f408ae",
+        "version" : "0.3.3"
       }
     },
     {
