@@ -97,7 +97,11 @@ public struct SysfsScanner: Sendable {
     func populatePlatformExpert(into registry: HardwareRegistry) {
         let rawUUID = readTrimmed("/etc/machine-id") ?? "00000000000000000000000000000000"
         let formattedUUID = formatMachineUUID(rawUUID)
-        let productName = readTrimmed("/sys/class/dmi/id/product_name") ?? "LinuxPC"
+        // A machine without DMI, as most ARM and PowerPC ones are, names
+        // itself in its device tree.
+        let productName = readTrimmed("/sys/class/dmi/id/product_name")
+            ?? readFileAsString("/sys/firmware/devicetree/base/model").flatMap(SystemInformation.field)
+            ?? "LinuxPC"
         let serial = readTrimmed("/sys/class/dmi/id/product_serial") ?? ""
         let manufacturer = readTrimmed("/sys/class/dmi/id/sys_vendor") ?? "Linux"
 
