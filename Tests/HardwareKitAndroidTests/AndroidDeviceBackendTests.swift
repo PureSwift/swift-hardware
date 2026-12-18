@@ -120,3 +120,67 @@ struct AndroidPowerStorageTests {
         #expect(registry.matchingServices(.matching(className: "IOMedia")).count == 1)
     }
 }
+
+private final class FakeNetwork: AndroidNetworkSource {
+    let current = Mutex<[AndroidNetworkInterface]>([])
+    func interfaces() -> [AndroidNetworkInterface] { current.withLock { $0 } }
+}
+
+private final class FakeInput: AndroidInputSource {
+    let current = Mutex<[AndroidInputDevice]>([])
+    func devices() -> [AndroidInputDevice] { current.withLock { $0 } }
+}
+
+@Suite("Android network and input")
+struct AndroidNetworkInputTests {
+    private let platform = AndroidPlatform(manufacturer: "Google", model: "Pixel 9")
+
+    @Test func wifiIsEn0AndLoopbackIsLeftOut() throws {
+        let network = FakeNetwork()
+        network.current.withLock { $0 = [
+            AndroidNetworkInterface(name: "lo", isUp: true, isLoopback: true),
+            AndroidNetworkInterface(name: "rmnet_data0", isUp: true),
+            AndroidNetworkInterface(name: "wlan0", isUp: true),
+            AndroidNetworkInterface(name: "dummy0", isUp: false),
+        ] }
+        let backend = AndroidDeviceBackend(platform: platform, usb: FakeUSB(), network: network)
+        let registry = HardwareRegistry(backend: backend, monitorsChanges: false)
+        let interfaces = registry.matchingServices(.matching(className: "IONetworkInterface"))
+        #expect(interfaces.count == 2)
+        let wifi = try #require(registry.entry(forPathKey: "/net/interface/wlan0"))
+        #expect(wifi.className == "IO80211Interface")
+        #expect(wifi.property(forKey: "BSD Name") == .string("en0"))
+        #expect(wifi.property(forKey: "LinkStatus") == .string("Up"))
+        #expect(registry.entry(forPathKey: "/net/interface/lo") == nil)
+
+        network.current.withLock { $0.removeAll { $0.name == "wlan0" } }
+        backend.refreshNetwork(into: registry)
+        #expect(registry.entry(forPathKey: "/net/interface/wlan0") == nil)
+        #expect(registry.entry(forPathKey: "/net/controller/wlan0") == nil)
+    }
+
+    @Test func inputDevicesAreHIDDevicesWithoutTheVirtualOnes() throws {
+        let input = FakeInput()
+        input.current.withLock { $0 = [
+            AndroidInputDevice(id: 3, name: "Magic Keyboard", vendorID: 0x05AC, productID: 0x029C, isExternal: true, descriptor: "abc"),
+            AndroidInputDevice(id: -1, name: "Virtual", isVirtual: true),
+        ] }
+        let backend = AndroidDeviceBackend(platform: platform, usb: FakeUSB(), input: input)
+        let registry = HardwareRegistry(backend: backend, monitorsChanges: false)
+        let devices = registry.matchingServices(.matching(className: "IOHIDDevice"))
+        let keyboard = try #require(devices.first)
+        #expect(devices.count == 1)
+        #expect(keyboard.property(forKey: "Product") == .string("Magic Keyboard"))
+        #expect(keyboard.property(forKey: "VendorID") == .int(0x05AC))
+        #expect(keyboard.property(forKey: "Transport") == .string("USB"))
+    }
+
+    @Test func refreshNowPicksUpANewDeviceAtOnce() {
+        let usb = FakeUSB()
+        let backend = AndroidDeviceBackend(platform: platform, usb: usb)
+        let registry = HardwareRegistry(backend: backend, monitorsChanges: false)
+        usb.current.withLock { $0 = [ipod] }
+        backend.refreshNow()
+        #expect(registry.matchingServices(.matching(className: "IOUSBHostDevice")).count == 1)
+    }
+}

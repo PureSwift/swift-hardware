@@ -23,9 +23,16 @@ public final class AndroidDeviceBackend: HardwareBackend {
     private let usb: any AndroidUSBSource
     private let battery: (any AndroidBatterySource)?
     private let storage: (any AndroidStorageSource)?
+    private let network: (any AndroidNetworkSource)?
+    private let input: (any AndroidInputSource)?
     private let pollInterval: Duration
     private let knownPaths = Mutex<Set<String>>([])
     private let knownVolumes = Mutex<Set<String>>([])
+    private let knownInterfaces = Mutex<Set<String>>([])
+    private let knownInputs = Mutex<Set<String>>([])
+    private let registries = Mutex<[Weak]>([])
+
+    private struct Weak { weak var registry: HardwareRegistry? }
     private let monitor = Mutex<Task<Void, Never>?>(nil)
 
     public init(
@@ -33,12 +40,16 @@ public final class AndroidDeviceBackend: HardwareBackend {
         usb: any AndroidUSBSource,
         battery: (any AndroidBatterySource)? = nil,
         storage: (any AndroidStorageSource)? = nil,
+        network: (any AndroidNetworkSource)? = nil,
+        input: (any AndroidInputSource)? = nil,
         pollInterval: Duration = .seconds(2)
     ) {
         self.platform = platform
         self.usb = usb
         self.battery = battery
         self.storage = storage
+        self.network = network
+        self.input = input
         self.pollInterval = pollInterval
     }
 
@@ -47,6 +58,7 @@ public final class AndroidDeviceBackend: HardwareBackend {
     }
 
     public func populateBaseline(into registry: HardwareRegistry) {
+        registries.withLock { $0.append(Weak(registry: registry)) }
         registry.registerService(
             pathKey: "/platform",
             className: "IOPlatformExpertDevice",
@@ -80,6 +92,90 @@ public final class AndroidDeviceBackend: HardwareBackend {
         refreshUSB(into: registry)
         refreshBattery(into: registry)
         refreshStorage(into: registry)
+        refreshNetwork(into: registry)
+        refreshInput(into: registry)
+    }
+
+    /// Looks at the devices now, without waiting for the next poll. An app's own
+    /// `BroadcastReceiver` for `ACTION_USB_DEVICE_ATTACHED` and `ACTION_USB_DEVICE_DETACHED`
+    /// calls this through `HardwareKitAndroid.refresh()`.
+    public func refreshNow() {
+        let live = registries.withLock { all -> [HardwareRegistry] in
+            all.removeAll { $0.registry == nil }
+            return all.compactMap(\.registry)
+        }
+        for registry in live { refresh(registry) }
+    }
+
+    /// Registers each Ethernet-like interface as a controller and interface pair, as the Linux
+    /// backend does, numbering them `en0`, `en1`, … with Wi-Fi first.
+    func refreshNetwork(into registry: HardwareRegistry) {
+        guard let network else { return }
+        let ports = network.interfaces().filter(\.isPort)
+            .sorted { ($0.isWireless ? 0 : 1, $0.name) < ($1.isWireless ? 0 : 1, $1.name) }
+        for port in ports {
+            let controllerPath = "/net/controller/\(port.name)"
+            let bsdName = registry.allocateBSDName(for: port.name)
+            var props: [String: PropertyValue] = ["LinuxInterfaceName": .string(port.name)]
+            if !port.macAddress.isEmpty { props["IOMACAddress"] = .data(port.macAddress) }
+            let controllerClass = port.isWireless ? "IO80211Controller" : "IOEthernetController"
+            registry.registerService(
+                pathKey: controllerPath,
+                className: controllerClass,
+                name: port.name,
+                superclasses: ["IORegistryEntry", "IOService", "IONetworkController", controllerClass],
+                properties: props,
+                parentPathKey: "/platform"
+            )
+            var interfaceProps = props
+            interfaceProps["BSD Name"] = .string(bsdName)
+            interfaceProps["IOBSDName"] = .string(bsdName)
+            interfaceProps["IOPrimaryInterface"] = .bool(bsdName == "en0")
+            interfaceProps["LinkStatus"] = .string(port.isUp ? "Up" : "Down")
+            interfaceProps["LinkActive"] = .bool(port.isUp)
+            let interfaceClass = port.isWireless ? "IO80211Interface" : "IOEthernetInterface"
+            registry.registerService(
+                pathKey: "/net/interface/\(port.name)",
+                className: interfaceClass,
+                name: bsdName,
+                superclasses: ["IORegistryEntry", "IOService", "IONetworkInterface", interfaceClass],
+                properties: interfaceProps,
+                parentPathKey: controllerPath
+            )
+        }
+        let current = Set(ports.map(\.name))
+        let gone = knownInterfaces.withLock { known -> Set<String> in
+            let gone = known.subtracting(current)
+            known = current
+            return gone
+        }
+        for name in gone.sorted() {
+            registry.removeService(pathKey: "/net/interface/\(name)")
+            registry.removeService(pathKey: "/net/controller/\(name)")
+        }
+    }
+
+    /// Registers each input device as an `IOHIDDevice` and removes the ones that left.
+    func refreshInput(into registry: HardwareRegistry) {
+        guard let input else { return }
+        let devices = input.devices().filter { !$0.isVirtual }
+        for device in devices {
+            registry.registerService(
+                pathKey: device.pathKey,
+                className: "IOHIDDevice",
+                name: device.name,
+                superclasses: ["IORegistryEntry", "IOService", "IOHIDDevice"],
+                properties: device.properties,
+                parentPathKey: "/platform"
+            )
+        }
+        let current = Set(devices.map(\.pathKey))
+        let gone = knownInputs.withLock { known -> Set<String> in
+            let gone = known.subtracting(current)
+            known = current
+            return gone
+        }
+        for path in gone.sorted() { registry.removeService(pathKey: path) }
     }
 
     /// Registers the battery as the Linux backend does, under the power plane's root domain.

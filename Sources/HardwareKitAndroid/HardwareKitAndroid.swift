@@ -19,11 +19,15 @@ extension HardwareKitAndroid {
         let handle = JavaContextHandle(context)
         source.withLock { $0 = usb }
         screen.withLock { $0 = JavaScreenBrightness(handle: handle) }
-        AndroidHardwareBackend.install(AndroidDeviceBackend(
+        let backend = AndroidDeviceBackend(
             platform: platform, usb: usb,
             battery: JavaBatterySource(handle: handle),
-            storage: JavaStorageSource(handle: handle)
-        ))
+            storage: JavaStorageSource(handle: handle),
+            network: NativeNetworkSource(handle: handle),
+            input: JavaInputSource(handle: handle)
+        )
+        installed.withLock { $0 = backend }
+        AndroidHardwareBackend.install(backend)
         PowerManagement.setSleepAssertionBackendFactory(WakeLockFactory(handle: handle))
         Backlight.installScreen { screen.withLock { $0 }?.backlight() }
     }
@@ -35,6 +39,15 @@ extension HardwareKitAndroid {
         screen.withLock { $0 }?.set(light) ?? false
     }
 
+    /// Looks at USB, battery, storage, network and input now instead of at the next poll.
+    /// Call it from the app's own `BroadcastReceiver` for `ACTION_USB_DEVICE_ATTACHED`,
+    /// `ACTION_USB_DEVICE_DETACHED` or a connectivity change: a receiver must be a Java class
+    /// declared in the app, so the library cannot register one itself.
+    public static func refresh() {
+        installed.withLock { $0 }?.refreshNow()
+    }
+
+    private static let installed = Mutex<AndroidDeviceBackend?>(nil)
     private static let screen = Mutex<JavaScreenBrightness?>(nil)
 
     /// Opens a registry USB device for transfers, asking the user for access first when the

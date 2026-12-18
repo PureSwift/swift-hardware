@@ -21,7 +21,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL Linux)
   target_link_libraries(HardwareKit PUBLIC Netlink)
 endif()
 
-if(HARDWAREKIT_BUILD_DBUS)
+if(HARDWAREKIT_BUILD_DBUS AND NOT CMAKE_SYSTEM_NAME STREQUAL Android)
   hardwarekit_add_library(HardwareKitDBus)
   target_link_libraries(HardwareKitDBus PUBLIC
     HardwareKit
@@ -30,4 +30,18 @@ if(HARDWAREKIT_BUILD_DBUS)
     UPower
     Login1
     ScreenSaver)
+endif()
+
+# Android has no DBus; its hardware comes from Java services through swift-java. The swift-java
+# and PureSwift/Android modules are the installed ones, found like Netlink and DBus above.
+if(CMAKE_SYSTEM_NAME STREQUAL Android)
+  hardwarekit_add_library(HardwareKitAndroid)
+  target_link_libraries(HardwareKitAndroid PUBLIC
+    HardwareKit
+    SwiftJava
+    JavaUtil
+    AndroidOS
+    AndroidContent
+    AndroidApp
+    AndroidView)
 endif()
