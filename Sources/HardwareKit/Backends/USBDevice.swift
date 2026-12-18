@@ -1,5 +1,6 @@
-#if !os(Android)
-#if canImport(Glibc)
+#if canImport(Android)
+import Android
+#elseif canImport(Glibc)
 import Glibc
 #elseif canImport(Musl)
 import Musl
@@ -22,7 +23,6 @@ func systemRead(_ fd: Int32, _ pointer: UnsafeMutablePointer<UInt8>?, _ count: I
     read(fd, pointer, count)
 }
 
-#endif
 
 /// USB transfer direction.
 public enum USBDirection: Sendable, Equatable {
@@ -72,7 +72,6 @@ public struct USBControlTransfer: Sendable, Equatable {
     }
 }
 
-#if !os(Android)
 /// `struct usbdevfs_bulktransfer` (24 bytes on 64-bit; Swift's natural layout matches).
 struct USBDevfsBulkTransfer {
     var endpoint: UInt32 = 0
@@ -98,6 +97,14 @@ public struct USBConnection: ~Copyable {
     private static let usbdevfsReleaseInterface: UInt = 0x8004_481C // _IOR('U', 28, unsigned int)
     private static let usbdevfsReset: UInt = 0x0000_4814   // _IO('U', 20)
     private static let usbdevfsClearHalt: UInt = 0x8004_4803 // RESETEP doubles as CLEAR_HALT on usbfs
+
+    /// Wraps a usbfs file descriptor obtained some other way, such as Android's
+    /// `UsbDeviceConnection.getFileDescriptor()`. The connection takes ownership
+    /// and closes the descriptor.
+    public init(entry: RegistryEntry, fileDescriptor: Int32) {
+        self.entry = entry
+        self.fd = fileDescriptor
+    }
 
     public init(entry: RegistryEntry) throws(IOError) {
         guard let devPath = entry.property(forKey: "DevicePath")?.stringValue else {
@@ -258,4 +265,3 @@ public struct USBConnection: ~Copyable {
         }
     }
 }
-#endif
