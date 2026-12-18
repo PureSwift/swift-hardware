@@ -32,16 +32,16 @@ if(HARDWAREKIT_BUILD_DBUS AND NOT CMAKE_SYSTEM_NAME STREQUAL Android)
     ScreenSaver)
 endif()
 
-# Android has no DBus; its hardware comes from Java services through swift-java. The swift-java
-# and PureSwift/Android modules are the installed ones, found like Netlink and DBus above.
+# Android has no DBus; its hardware comes from Java services through swift-java. The
+# PureSwift/Android modules are the installed ones, found like Netlink and DBus above; they bring
+# in swift-java themselves, as in Package.swift.
 if(CMAKE_SYSTEM_NAME STREQUAL Android)
   hardwarekit_add_library(HardwareKitAndroid)
   target_link_libraries(HardwareKitAndroid PUBLIC
     HardwareKit
-    SwiftJava
-    JavaUtil
     AndroidOS
     AndroidContent
     AndroidApp
+    AndroidNet
     AndroidView)
 endif()
