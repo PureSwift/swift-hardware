@@ -19,6 +19,7 @@ project(HardwareKit
 
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 option(HARDWAREKIT_BUILD_DBUS "Build HardwareKitDBus, over the DBus library" ON)
+# Android builds HardwareKitAndroid instead (DBus is not there).
 
 set(CMAKE_Swift_LANGUAGE_VERSION 6)
 
