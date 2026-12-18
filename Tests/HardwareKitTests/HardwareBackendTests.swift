@@ -58,3 +58,33 @@ struct HardwareBackendTests {
     }
     #endif
 }
+
+@Suite("USB serial port")
+struct USBSerialPortTests {
+    // Configuration (9) + comm interface (9) + CDC functional (5) + interrupt IN (7)
+    // + data interface (9) + bulk OUT 0x02 (7) + bulk IN 0x81 (7).
+    private let descriptors: [UInt8] = [
+        9, 2, 0x43, 0, 2, 1, 0, 0x80, 50,
+        9, 4, 0, 0, 1, 0x02, 0x02, 0x01, 0,
+        5, 0x24, 0x00, 0x10, 0x01,
+        7, 5, 0x83, 0x03, 8, 0, 255,
+        9, 4, 1, 0, 2, 0x0A, 0x00, 0x00, 0,
+        7, 5, 0x02, 0x02, 64, 0, 0,
+        7, 5, 0x81, 0x02, 64, 0, 0,
+    ]
+
+    @Test func findsTheCDCDataEndpoints() {
+        let endpoints = USBSerialPort.endpoints(inDescriptors: descriptors)
+        #expect(endpoints == USBSerialPort.Endpoints(control: 0, data: 1, bulkIn: 0x81, bulkOut: 0x02))
+    }
+
+    @Test func aDeviceWithoutACDCDataInterfaceHasNoPort() {
+        let hid: [UInt8] = [9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0x03, 0, 0, 0, 7, 5, 0x81, 0x03, 8, 0, 10]
+        #expect(USBSerialPort.endpoints(inDescriptors: hid) == nil)
+    }
+
+    @Test func lineCodingIsLittleEndian() {
+        let coding = USBSerialPort.lineCoding(baudRate: 115_200, dataBits: 8, parity: .even, stopBits: 1)
+        #expect(coding == [0x00, 0xC2, 0x01, 0x00, 0, 2, 8])
+    }
+}
