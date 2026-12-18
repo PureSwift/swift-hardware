@@ -23,7 +23,7 @@ extension HardwareKitAndroid {
             platform: platform, usb: usb,
             battery: JavaBatterySource(handle: handle),
             storage: JavaStorageSource(handle: handle),
-            network: NativeNetworkSource(),
+            network: NativeNetworkSource(handle: handle),
             input: JavaInputSource(handle: handle)
         )
         installed.withLock { $0 = backend }
