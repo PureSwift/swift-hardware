@@ -56,7 +56,7 @@ public struct AndroidStorageVolume: Sendable, Hashable {
     }
 
     /// The registry path: the mount point, or the UUID of one that is not mounted.
-    var pathKey: String { "/storage/volumes/" + (uuid ?? directory ?? "primary") }
+    var pathKey: String { "/storage/volumes/" + (uuid ?? directory.map { String($0.drop { $0 == "/" }) } ?? "primary") }
 
     var name: String { isPrimary ? "Internal Storage" : (uuid ?? directory ?? "Storage") }
 
