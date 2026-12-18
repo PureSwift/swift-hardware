@@ -33,7 +33,9 @@ struct JavaUSBSource: AndroidUSBSource, @unchecked Sendable {
                 productID: Int(device.getProductId()),
                 productName: device.getProductName(),
                 manufacturerName: device.getManufacturerName(),
-                serialNumber: device.getSerialNumber()
+                // Reading the serial throws a SecurityException until the user has allowed
+                // the app to use the device (API 29+), and a Java exception is fatal here.
+                serialNumber: manager.hasPermission(device) ? device.getSerialNumber() : nil
             ))
         }
         return devices
