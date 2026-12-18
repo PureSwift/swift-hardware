@@ -23,7 +23,11 @@ public struct Backlight: Hashable, Sendable {
     /// The built-in screen's. Where there are several ways to it, the
     /// firmware's knows the computer best, and the graphics card's least.
     public static func screen(in root: String = "/sys/class") -> Backlight? {
-        names(in: root + "/backlight").compactMap { name -> (order: Int, light: Backlight)? in
+        #if os(Android)
+        // An app cannot read sysfs: the screen's level comes from Android's settings.
+        if let light = installedScreen.withLock({ $0 })?() { return light }
+        #endif
+        return names(in: root + "/backlight").compactMap { name -> (order: Int, light: Backlight)? in
             guard let light = Backlight(subsystem: "backlight", name: name, in: root) else { return nil }
             let kind = text(root + "/backlight/\(name)/type") ?? ""
             return (["firmware", "platform", "raw"].firstIndex(of: kind) ?? 3, light)
@@ -64,3 +68,16 @@ public struct Backlight: Hashable, Sendable {
         }
     }
 }
+
+#if os(Android)
+import Synchronization
+
+extension Backlight {
+    private static let installedScreen = Mutex<(@Sendable () -> Backlight?)?>(nil)
+
+    /// Supplies the screen's backlight where sysfs is out of reach. `HardwareKitAndroid` installs it.
+    public static func installScreen(_ provider: (@Sendable () -> Backlight?)?) {
+        installedScreen.withLock { $0 = provider }
+    }
+}
+#endif

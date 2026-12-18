@@ -88,15 +88,19 @@ public struct USBConnection: ~Copyable {
 
     // ioctl request numbers, computed from the kernel struct layouts
     // (`_IOWR/_IOR('U', nr, struct)`); documented per member.
-    private static let usbdevfsControl: UInt = 0xC014_4800  // _IOWR('U', 0, packed ctrltransfer, 20 bytes)
-    private static let usbdevfsBulk: UInt = 0xC018_4802     // _IOWR('U', 2, bulktransfer)
-    private static let usbdevfsResetEndpoint: UInt = 0x8004_4803 // _IOR('U', 3, unsigned int)
-    private static let usbdevfsSetInterface: UInt = 0x8008_4804   // _IOR('U', 4, setinterface)
-    private static let usbdevfsSetConfiguration: UInt = 0x8004_4805 // _IOR('U', 5, unsigned int)
-    private static let usbdevfsClaimInterface: UInt = 0x8004_481B // _IOR('U', 27, unsigned int)
-    private static let usbdevfsReleaseInterface: UInt = 0x8004_481C // _IOR('U', 28, unsigned int)
-    private static let usbdevfsReset: UInt = 0x0000_4814   // _IO('U', 20)
-    private static let usbdevfsClearHalt: UInt = 0x8004_4803 // RESETEP doubles as CLEAR_HALT on usbfs
+    // struct usbdevfs_ctrltransfer ends in a pointer, so it is 20 bytes with 32-bit pointers
+    // (pointer at 12) and 24 with 64-bit ones (pointer aligned to 16): _IOWR('U', 0, ...).
+    private static let controlPointerOffset = MemoryLayout<UnsafeRawPointer>.size == 8 ? 16 : 12
+    private static let controlSize = MemoryLayout<UnsafeRawPointer>.size == 8 ? 24 : 20
+    private static let usbdevfsControl: UInt = MemoryLayout<UnsafeRawPointer>.size == 8 ? 0xC018_5500 : 0xC014_5500
+    private static let usbdevfsBulk: UInt = 0xC018_5502     // _IOWR('U', 2, bulktransfer)
+    private static let usbdevfsResetEndpoint: UInt = 0x8004_5503 // _IOR('U', 3, unsigned int)
+    private static let usbdevfsSetInterface: UInt = 0x8008_5504   // _IOR('U', 4, setinterface)
+    private static let usbdevfsSetConfiguration: UInt = 0x8004_5505 // _IOR('U', 5, unsigned int)
+    private static let usbdevfsClaimInterface: UInt = 0x8004_550F // _IOR('U', 15, unsigned int)
+    private static let usbdevfsReleaseInterface: UInt = 0x8004_5510 // _IOR('U', 16, unsigned int)
+    private static let usbdevfsReset: UInt = 0x0000_5514   // _IO('U', 20)
+    private static let usbdevfsClearHalt: UInt = 0x8004_5515 // _IOR('U', 21, unsigned int)
 
     /// Wraps a usbfs file descriptor obtained some other way, such as Android's
     /// `UsbDeviceConnection.getFileDescriptor()`. The connection takes ownership
@@ -140,7 +144,8 @@ public struct USBConnection: ~Copyable {
                         : out.baseAddress.map(UnsafeMutableRawPointer.init)
 
                 // struct usbdevfs_ctrltransfer is packed; build it at explicit offsets.
-                let request = UnsafeMutableRawBufferPointer.allocate(byteCount: 20, alignment: 8)
+                let request = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.controlSize, alignment: 8)
+                request.initializeMemory(as: UInt8.self, repeating: 0)
                 defer { request.deallocate() }
                 guard let requestPointer = request.baseAddress else { return 0 }
                 request.storeBytes(of: bmRequestType, toByteOffset: 0, as: UInt8.self)
@@ -150,7 +155,7 @@ public struct USBConnection: ~Copyable {
                 request.storeBytes(of: UInt16(transfer.data.count), toByteOffset: 6, as: UInt16.self)
                 request.storeBytes(of: transfer.timeout, toByteOffset: 8, as: UInt32.self)
                 request.storeBytes(
-                    of: dataPointer, toByteOffset: 12,
+                    of: dataPointer, toByteOffset: Self.controlPointerOffset,
                     as: Optional<UnsafeMutableRawPointer>.self)
 
                 let result = ioctl(fd, Self.usbdevfsControl, requestPointer)

@@ -66,8 +66,6 @@ let package = Package(
             name: "HardwareKitAndroid",
             dependencies: [
                 "HardwareKit",
-                .product(name: "SwiftJava", package: "swift-java", condition: .when(platforms: [.android])),
-                .product(name: "JavaUtil", package: "swift-java", condition: .when(platforms: [.android])),
                 .product(name: "AndroidOS", package: "Android", condition: .when(platforms: [.android])),
                 .product(name: "AndroidContent", package: "Android", condition: .when(platforms: [.android])),
                 .product(name: "AndroidApp", package: "Android", condition: .when(platforms: [.android])),

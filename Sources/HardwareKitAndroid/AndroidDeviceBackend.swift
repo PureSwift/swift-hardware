@@ -21,17 +21,24 @@ public struct AndroidPlatform: Sendable, Hashable {
 public final class AndroidDeviceBackend: HardwareBackend {
     private let platform: AndroidPlatform
     private let usb: any AndroidUSBSource
+    private let battery: (any AndroidBatterySource)?
+    private let storage: (any AndroidStorageSource)?
     private let pollInterval: Duration
     private let knownPaths = Mutex<Set<String>>([])
+    private let knownVolumes = Mutex<Set<String>>([])
     private let monitor = Mutex<Task<Void, Never>?>(nil)
 
     public init(
         platform: AndroidPlatform,
         usb: any AndroidUSBSource,
+        battery: (any AndroidBatterySource)? = nil,
+        storage: (any AndroidStorageSource)? = nil,
         pollInterval: Duration = .seconds(2)
     ) {
         self.platform = platform
         self.usb = usb
+        self.battery = battery
+        self.storage = storage
         self.pollInterval = pollInterval
     }
 
@@ -52,7 +59,7 @@ public final class AndroidDeviceBackend: HardwareBackend {
             ],
             parentPathKey: "/"
         )
-        refreshUSB(into: registry)
+        refresh(registry)
     }
 
     public func startMonitoring(into registry: HardwareRegistry) {
@@ -63,10 +70,62 @@ public final class AndroidDeviceBackend: HardwareBackend {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: interval) } catch { return }
                     guard let self, let registry else { return }
-                    self.refreshUSB(into: registry)
+                    self.refresh(registry)
                 }
             }
         }
+    }
+
+    func refresh(_ registry: HardwareRegistry) {
+        refreshUSB(into: registry)
+        refreshBattery(into: registry)
+        refreshStorage(into: registry)
+    }
+
+    /// Registers the battery as the Linux backend does, under the power plane's root domain.
+    func refreshBattery(into registry: HardwareRegistry) {
+        guard let battery, let state = battery.battery() else { return }
+        registry.registerService(
+            pathKey: "/power/root",
+            className: "IOPMrootDomain",
+            name: "IOPMrootDomain",
+            superclasses: ["IORegistryEntry", "IOService", "IOPMrootDomain"],
+            properties: ["ExternalConnected": .bool(state.isPluggedIn)],
+            parentPathKey: "/platform",
+            plane: .power
+        )
+        registry.registerService(
+            pathKey: "/sys/class/power_supply/battery",
+            className: "AppleSmartBattery",
+            name: "battery",
+            superclasses: ["IORegistryEntry", "IOService", "IOPMPowerSource", "AppleSmartBattery"],
+            properties: state.properties,
+            parentPathKey: "/power/root",
+            plane: .power
+        )
+    }
+
+    /// Registers each storage volume as an `IOMedia` entry and removes the ones that left.
+    func refreshStorage(into registry: HardwareRegistry) {
+        guard let storage else { return }
+        let volumes = storage.volumes()
+        let current = Set(volumes.map(\.pathKey))
+        for volume in volumes {
+            registry.registerService(
+                pathKey: volume.pathKey,
+                className: "IOMedia",
+                name: volume.name,
+                superclasses: ["IORegistryEntry", "IOService", "IOMedia"],
+                properties: volume.properties,
+                parentPathKey: "/platform"
+            )
+        }
+        let gone = knownVolumes.withLock { known -> Set<String> in
+            let gone = known.subtracting(current)
+            known = current
+            return gone
+        }
+        for path in gone.sorted() { registry.removeService(pathKey: path) }
     }
 
     /// Registers the devices now attached and removes the ones that left since the last call.

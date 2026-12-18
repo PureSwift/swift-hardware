@@ -36,13 +36,22 @@ public struct SystemInformation: Hashable, Sendable {
             guard let data = try? Data(contentsOf: root.appendingPathComponent(path)) else { return nil }
             return String(decoding: data, as: UTF8.self)
         }
+        var model = model(
+            deviceTree: text("sys/firmware/devicetree/base/model"),
+            vendor: text("sys/class/dmi/id/sys_vendor"),
+            productName: text("sys/class/dmi/id/product_name"),
+            productVersion: text("sys/class/dmi/id/product_version")
+        )
+        #if os(Android)
+        // An app cannot read the device tree or DMI: the platform entry carries `android.os.Build`.
+        if model == nil, root.path == "/" {
+            let platform = HardwareRegistry.shared.matchingServices(.matching(className: "IOPlatformExpertDevice")).first
+            let manufacturer = platform?.property(forKey: "manufacturer")?.dataValue.map { String(decoding: $0.dropLast(), as: UTF8.self) }
+            model = [manufacturer, platform?.name].compactMap { $0 }.joined(separator: " ").nilIfEmpty
+        }
+        #endif
         return SystemInformation(
-            model: model(
-                deviceTree: text("sys/firmware/devicetree/base/model"),
-                vendor: text("sys/class/dmi/id/sys_vendor"),
-                productName: text("sys/class/dmi/id/product_name"),
-                productVersion: text("sys/class/dmi/id/product_version")
-            ),
+            model: model,
             processor: processor(
                 cpuinfo: text("proc/cpuinfo") ?? "",
                 compatible: text("sys/firmware/devicetree/base/compatible")
@@ -162,3 +171,9 @@ public struct SystemInformation: Hashable, Sendable {
         return nil
     }
 }
+
+#if os(Android)
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+#endif
