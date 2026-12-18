@@ -33,11 +33,18 @@ function(hardwarekit_add_library name)
     ARCHIVE DESTINATION ${HARDWAREKIT_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${HARDWAREKIT_INSTALL_LIBDIR}
     RUNTIME DESTINATION bin)
-  install(FILES
-      ${CMAKE_Swift_MODULE_DIRECTORY}/${name}.swiftmodule
-      ${CMAKE_Swift_MODULE_DIRECTORY}/${name}.swiftdoc
-    DESTINATION ${HARDWAREKIT_INSTALL_SWIFTMODULEDIR}
-    OPTIONAL)
+  # Android's compiler emits a module as a directory of per-architecture files; Linux's as a file.
+  if(CMAKE_SYSTEM_NAME STREQUAL Android)
+    install(DIRECTORY ${CMAKE_Swift_MODULE_DIRECTORY}/${name}.swiftmodule
+      DESTINATION ${HARDWAREKIT_INSTALL_SWIFTMODULEDIR}
+      OPTIONAL)
+  else()
+    install(FILES
+        ${CMAKE_Swift_MODULE_DIRECTORY}/${name}.swiftmodule
+        ${CMAKE_Swift_MODULE_DIRECTORY}/${name}.swiftdoc
+      DESTINATION ${HARDWAREKIT_INSTALL_SWIFTMODULEDIR}
+      OPTIONAL)
+  endif()
 endfunction()
 
 # The concurrency checking Package.swift turns on.
