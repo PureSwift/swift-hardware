@@ -53,9 +53,10 @@ struct JavaStorageSource: AndroidStorageSource {
         var volumes: [AndroidStorageVolume] = []
         for index in 0..<Int(list.size()) {
             guard let volume = list.get(Int32(index)) else { continue }
+            let uuid = volume.getUuid()
             volumes.append(AndroidStorageVolume(
                 directory: volume.getDirectory()?.getAbsolutePath(),
-                uuid: volume.getUuid(),
+                uuid: uuid.isEmpty ? nil : uuid,
                 isPrimary: volume.isPrimary(),
                 isRemovable: volume.isRemovable(),
                 isEmulated: volume.isEmulated(),
