@@ -92,15 +92,15 @@ public struct USBConnection: ~Copyable {
     // (pointer at 12) and 24 with 64-bit ones (pointer aligned to 16): _IOWR('U', 0, ...).
     private static let controlPointerOffset = MemoryLayout<UnsafeRawPointer>.size == 8 ? 16 : 12
     private static let controlSize = MemoryLayout<UnsafeRawPointer>.size == 8 ? 24 : 20
-    private static let usbdevfsControl: UInt = MemoryLayout<UnsafeRawPointer>.size == 8 ? 0xC018_4800 : 0xC014_4800
-    private static let usbdevfsBulk: UInt = 0xC018_4802     // _IOWR('U', 2, bulktransfer)
-    private static let usbdevfsResetEndpoint: UInt = 0x8004_4803 // _IOR('U', 3, unsigned int)
-    private static let usbdevfsSetInterface: UInt = 0x8008_4804   // _IOR('U', 4, setinterface)
-    private static let usbdevfsSetConfiguration: UInt = 0x8004_4805 // _IOR('U', 5, unsigned int)
-    private static let usbdevfsClaimInterface: UInt = 0x8004_481B // _IOR('U', 27, unsigned int)
-    private static let usbdevfsReleaseInterface: UInt = 0x8004_481C // _IOR('U', 28, unsigned int)
-    private static let usbdevfsReset: UInt = 0x0000_4814   // _IO('U', 20)
-    private static let usbdevfsClearHalt: UInt = 0x8004_4803 // RESETEP doubles as CLEAR_HALT on usbfs
+    private static let usbdevfsControl: UInt = MemoryLayout<UnsafeRawPointer>.size == 8 ? 0xC018_5500 : 0xC014_5500
+    private static let usbdevfsBulk: UInt = 0xC018_5502     // _IOWR('U', 2, bulktransfer)
+    private static let usbdevfsResetEndpoint: UInt = 0x8004_5503 // _IOR('U', 3, unsigned int)
+    private static let usbdevfsSetInterface: UInt = 0x8008_5504   // _IOR('U', 4, setinterface)
+    private static let usbdevfsSetConfiguration: UInt = 0x8004_5505 // _IOR('U', 5, unsigned int)
+    private static let usbdevfsClaimInterface: UInt = 0x8004_550F // _IOR('U', 15, unsigned int)
+    private static let usbdevfsReleaseInterface: UInt = 0x8004_5510 // _IOR('U', 16, unsigned int)
+    private static let usbdevfsReset: UInt = 0x0000_5514   // _IO('U', 20)
+    private static let usbdevfsClearHalt: UInt = 0x8004_5515 // _IOR('U', 21, unsigned int)
 
     /// Wraps a usbfs file descriptor obtained some other way, such as Android's
     /// `UsbDeviceConnection.getFileDescriptor()`. The connection takes ownership
