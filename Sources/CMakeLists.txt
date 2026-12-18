@@ -44,4 +44,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL Android)
     AndroidApp
     AndroidNet
     AndroidView)
+  # HardwareKit's module refers to this one, so its module map must be on the include path.
+  target_link_libraries(HardwareKitAndroid PRIVATE CHardwareVolumes)
 endif()
