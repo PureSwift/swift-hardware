@@ -88,7 +88,11 @@ public struct USBConnection: ~Copyable {
 
     // ioctl request numbers, computed from the kernel struct layouts
     // (`_IOWR/_IOR('U', nr, struct)`); documented per member.
-    private static let usbdevfsControl: UInt = 0xC014_4800  // _IOWR('U', 0, packed ctrltransfer, 20 bytes)
+    // struct usbdevfs_ctrltransfer ends in a pointer, so it is 20 bytes with 32-bit pointers
+    // (pointer at 12) and 24 with 64-bit ones (pointer aligned to 16): _IOWR('U', 0, ...).
+    private static let controlPointerOffset = MemoryLayout<UnsafeRawPointer>.size == 8 ? 16 : 12
+    private static let controlSize = MemoryLayout<UnsafeRawPointer>.size == 8 ? 24 : 20
+    private static let usbdevfsControl: UInt = MemoryLayout<UnsafeRawPointer>.size == 8 ? 0xC018_4800 : 0xC014_4800
     private static let usbdevfsBulk: UInt = 0xC018_4802     // _IOWR('U', 2, bulktransfer)
     private static let usbdevfsResetEndpoint: UInt = 0x8004_4803 // _IOR('U', 3, unsigned int)
     private static let usbdevfsSetInterface: UInt = 0x8008_4804   // _IOR('U', 4, setinterface)
@@ -140,7 +144,8 @@ public struct USBConnection: ~Copyable {
                         : out.baseAddress.map(UnsafeMutableRawPointer.init)
 
                 // struct usbdevfs_ctrltransfer is packed; build it at explicit offsets.
-                let request = UnsafeMutableRawBufferPointer.allocate(byteCount: 20, alignment: 8)
+                let request = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.controlSize, alignment: 8)
+                request.initializeMemory(as: UInt8.self, repeating: 0)
                 defer { request.deallocate() }
                 guard let requestPointer = request.baseAddress else { return 0 }
                 request.storeBytes(of: bmRequestType, toByteOffset: 0, as: UInt8.self)
@@ -150,7 +155,7 @@ public struct USBConnection: ~Copyable {
                 request.storeBytes(of: UInt16(transfer.data.count), toByteOffset: 6, as: UInt16.self)
                 request.storeBytes(of: transfer.timeout, toByteOffset: 8, as: UInt32.self)
                 request.storeBytes(
-                    of: dataPointer, toByteOffset: 12,
+                    of: dataPointer, toByteOffset: Self.controlPointerOffset,
                     as: Optional<UnsafeMutableRawPointer>.self)
 
                 let result = ioctl(fd, Self.usbdevfsControl, requestPointer)
