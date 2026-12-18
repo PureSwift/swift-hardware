@@ -34,8 +34,15 @@ struct HardwareBackendTests {
         #expect(backend.calls.withLock { $0 } == ["populate"])
     }
 
-    @Test func binderStubLeavesRegistryEmpty() {
-        let registry = HardwareRegistry(backend: AndroidBinderBackend())
+    @Test func androidBackendForwardsToItsOverride() {
+        let backend = Backend()
+        let registry = HardwareRegistry(backend: AndroidHardwareBackend(backend: backend), monitorsChanges: false)
+        #expect(registry.firstMatchingService(.matching(name: "Backend Device")) != nil)
+        #expect(backend.calls.withLock { $0 } == ["populate"])
+    }
+
+    @Test func androidBackendWithoutImplementationLeavesRegistryEmpty() {
+        let registry = HardwareRegistry(backend: AndroidHardwareBackend())
         registry.bootstrapIfNeeded()
         #expect(registry.rootEntry().children().isEmpty)
     }
