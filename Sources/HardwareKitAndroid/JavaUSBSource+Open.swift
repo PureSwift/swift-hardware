@@ -26,9 +26,11 @@ extension JavaUSBSource {
 
         if !manager.hasPermission(device) {
             let pendingIntents = try? JavaClass<PendingIntent>()
-            let intent = pendingIntents?.getBroadcast(
-                app, 0, Intent(app.getPackageName() + ".USB_PERMISSION"), pendingIntents?.FLAG_MUTABLE ?? 0
-            )
+            // The system adds extras to this intent, so it must be mutable, and from API 34 a
+            // mutable PendingIntent has to wrap an explicit intent: set the app's own package.
+            let request = Intent(app.getPackageName() + ".USB_PERMISSION")
+            _ = request.setPackage(app.getPackageName())
+            let intent = pendingIntents?.getBroadcast(app, 0, request, pendingIntents?.FLAG_MUTABLE ?? 0)
             manager.requestPermission(device, intent)
             let deadline = ContinuousClock.now + timeout
             while !manager.hasPermission(device) {
