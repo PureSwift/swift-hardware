@@ -123,6 +123,15 @@ public struct USBConnection: ~Copyable {
         self.fd = descriptor
     }
 
+    /// The device and configuration descriptors the kernel keeps, which usbfs hands out when the
+    /// node is read. This works on a descriptor Android opened, where sysfs is out of reach.
+    public func rawDescriptors() throws(IOError) -> [UInt8] {
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let count = lseek(fd, 0, SEEK_SET) < 0 ? -1 : systemRead(fd, &buffer, buffer.count)
+        guard count >= 0 else { throw .systemError(errno: errno) }
+        return Array(buffer.prefix(count))
+    }
+
     // MARK: - Control transfers
 
     /// Performs a synchronous control transfer; returns the received bytes for
