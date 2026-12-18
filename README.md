@@ -6,7 +6,7 @@ HardwareKit provides a shared Swift hardware registry with a backend selected at
 | --- | --- |
 | Linux | Discovers devices through sysfs and monitors hardware and network changes through Netlink. |
 | macOS | Mirrors the native IOKit service plane, including class inheritance and supported properties. Refreshes the registry every five seconds when monitoring is enabled. |
-| Android | `AndroidHardwareBackend` forwards to the backend `HardwareKitAndroid.configure(context:)` installs: USB devices from `UsbManager` (polled), and a platform entry from `android.os.Build`. The registry stays empty until `configure` runs. Open a device with `HardwareKitAndroid.openUSBConnection(for:)`, which asks the user for access. |
+| Android | `AndroidHardwareBackend` forwards to the backend `HardwareKitAndroid.configure(context:)` installs: USB devices from `UsbManager` (polled), and a platform entry from `android.os.Build`, the battery (from `ACTION_BATTERY_CHANGED`) as an `AppleSmartBattery` power source, storage volumes as `IOMedia` entries, a `PowerManager` wake lock behind `PowerManagement.createSleepAssertion`, the screen's brightness for `Backlight.screen()` (`HardwareKitAndroid.setScreenBrightness` needs the modify-system-settings grant), and the model in `SystemInformation.read()`. The registry stays empty until `configure` runs. Open a device with `HardwareKitAndroid.openUSBConnection(for:)`, which asks the user for access. |
 
 `HardwareRegistry()` selects the platform backend. Pass `monitorsChanges: false` for a one-time snapshot, or provide a custom `HardwareBackend` with `HardwareRegistry(backend:)`. To inspect a captured Linux filesystem, pass a `SysfsScanner(rootPath:)` and disable monitoring.
 
