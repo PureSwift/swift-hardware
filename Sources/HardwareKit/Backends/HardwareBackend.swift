@@ -22,7 +22,7 @@ private struct UnavailableHardwareBackend: HardwareBackend {
 enum PlatformHardwareBackend {
     static func make() -> any HardwareBackend {
         #if os(Android)
-        AndroidBinderBackend()
+        AndroidHardwareBackend()
         #elseif os(Linux)
         LinuxHardwareBackend()
         #elseif canImport(IOKit)
