@@ -32,7 +32,7 @@ struct IOKitPowerProviderTests {
     }
 
     @Test func customRegistriesStillUseRegisteredPowerSources() {
-        let registry = HardwareRegistry(backend: AndroidBinderBackend())
+        let registry = HardwareRegistry(backend: AndroidHardwareBackend())
         registry.registerService(
             pathKey: "/test/battery",
             className: "IOPMPowerSource",
