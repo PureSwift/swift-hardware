@@ -69,6 +69,7 @@ let package = Package(
                 .product(name: "AndroidOS", package: "Android", condition: .when(platforms: [.android])),
                 .product(name: "AndroidContent", package: "Android", condition: .when(platforms: [.android])),
                 .product(name: "AndroidApp", package: "Android", condition: .when(platforms: [.android])),
+                .product(name: "AndroidView", package: "Android", condition: .when(platforms: [.android])),
             ],
             exclude: ["swift-java.config"],
             swiftSettings: [
