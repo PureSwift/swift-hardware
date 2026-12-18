@@ -1,8 +1,27 @@
 #if os(Android)
 import Android
+import AndroidContent
+import AndroidNet
 
 /// Lists the interfaces with `getifaddrs`, which an app may call from API 24.
 struct NativeNetworkSource: AndroidNetworkSource {
+    let handle: JavaContextHandle
+
+    /// The interfaces `ConnectivityManager` has a network on. An app can read neither the link
+    /// state nor `IFF_RUNNING` from `getifaddrs` (API 30), but it may ask which networks it has.
+    /// Needs `android.permission.ACCESS_NETWORK_STATE`; without it every interface reads as down.
+    private func connectedInterfaces() -> Set<String> {
+        guard let context = handle.context(),
+              let manager = context.getSystemService("connectivity")?.as(ConnectivityManager.self)
+        else { return [] }
+        var names = Set<String>()
+        for network in manager.getAllNetworks() {
+            guard let name = manager.getLinkProperties(network)?.getInterfaceName(), !name.isEmpty else { continue }
+            names.insert(name)
+        }
+        return names
+    }
+
     func interfaces() -> [AndroidNetworkInterface] {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return [] }
@@ -14,16 +33,17 @@ struct NativeNetworkSource: AndroidNetworkSource {
             let name = String(cString: namePointer)
             let flags = entry.pointee.ifa_flags
             if byName[name] == nil { order.append(name) }
-            // An interface appears once per address; it is up when any entry says so. An app
-            // cannot read the link state (`IFF_RUNNING`) since API 30, so up means enabled.
-            let isUp = flags & UInt32(IFF_UP.rawValue) != 0
             var interface = byName[name] ?? AndroidNetworkInterface(
                 name: name, isUp: false, isLoopback: flags & UInt32(IFF_LOOPBACK.rawValue) != 0
             )
-            interface.isUp = interface.isUp || isUp
             byName[name] = interface
         }
-        return order.compactMap { byName[$0] }
+        let connected = connectedInterfaces()
+        return order.compactMap { byName[$0] }.map { interface in
+            var interface = interface
+            interface.isUp = connected.contains(interface.name)
+            return interface
+        }
     }
 }
 #endif
