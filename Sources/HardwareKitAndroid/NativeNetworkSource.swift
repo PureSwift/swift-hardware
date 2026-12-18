@@ -14,8 +14,9 @@ struct NativeNetworkSource: AndroidNetworkSource {
             let name = String(cString: namePointer)
             let flags = entry.pointee.ifa_flags
             if byName[name] == nil { order.append(name) }
-            // An interface appears once per address; it is up when any entry says so.
-            let isUp = (flags & UInt32(IFF_UP.rawValue) != 0) && (flags & UInt32(IFF_RUNNING.rawValue) != 0)
+            // An interface appears once per address; it is up when any entry says so. An app
+            // cannot read the link state (`IFF_RUNNING`) since API 30, so up means enabled.
+            let isUp = flags & UInt32(IFF_UP.rawValue) != 0
             var interface = byName[name] ?? AndroidNetworkInterface(
                 name: name, isUp: false, isLoopback: flags & UInt32(IFF_LOOPBACK.rawValue) != 0
             )
