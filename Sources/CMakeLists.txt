@@ -30,6 +30,8 @@ if(HARDWAREKIT_BUILD_DBUS AND NOT CMAKE_SYSTEM_NAME STREQUAL Android)
     UPower
     Login1
     ScreenSaver)
+  # As for Android below: HardwareKit's module refers to the C volumes module.
+  target_link_libraries(HardwareKitDBus PRIVATE CHardwareVolumes)
 endif()
 
 # Android has no DBus; its hardware comes from Java services through swift-java. The
