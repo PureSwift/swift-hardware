@@ -1,0 +1,35 @@
+name: Swift ARM
+on: [push, pull_request]
+jobs:
+
+    linux-armv7-build:
+      name: Linux (Debian ${{ matrix.release }}, armv7)
+      runs-on: ubuntu-latest
+      strategy:
+        fail-fast: false
+        matrix:
+          arch: ["armv7"]
+          swift: ["6.4.4"]
+          config: ["debug", "release"]
+          linux: ["debian"]
+          release: ["bookworm", "trixie"]
+      container: swift:${{ matrix.swift }}
+      steps:
+        - name: Checkout
+          uses: actions/checkout@v4
+        - name: Install dependencies
+          run: apt-get update -y; apt-get install -y wget
+        - name: Install SDK
+          run: |
+            wget https://github.com/xtremekforever/swift-armv7/releases/download/${{ matrix.swift }}/swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }}-sdk.tar.gz
+            tar -xvf swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }}-sdk.tar.gz
+            mv swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }} /opt/swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }}
+        - name: Swift Version
+          run: swift --version
+        # Int is 32 bits here, and the volumes' sizes and offsets are not.
+        # The Android target and its dependencies are for another platform,
+        # so the targets are named.
+        - name: Build HardwareKit
+          run: swift build -c ${{ matrix.config }} --target HardwareKit --destination /opt/swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }}/${{ matrix.linux }}-${{ matrix.release }}.json
+        - name: Build HardwareKitDBus
+          run: swift build -c ${{ matrix.config }} --target HardwareKitDBus --destination /opt/swift-${{ matrix.swift }}-RELEASE-${{ matrix.linux }}-${{ matrix.release }}-${{ matrix.arch }}/${{ matrix.linux }}-${{ matrix.release }}.json
